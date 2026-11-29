@@ -527,16 +527,53 @@ describe("own-site saves and destDomain telemetry", () => {
     expect(marked[0]).toMatchObject({ status: "failed", error: "own_site" });
   });
 
+  it("subdomain and trailing-dot own hosts fail own_site as well (public and captured)", async () => {
+    for (const url of ["http://www.localhost:8787/app", "http://localhost.:8787/app"]) {
+      await run(msg(job({ url })));
+      await run(msg(job({ url, rawKey: r2Keys.raw("u1", ITEM) })));
+    }
+    expect(fetched).toEqual([]);
+    expect(quickAction).not.toHaveBeenCalled();
+    expect(marked).toHaveLength(4);
+    for (const m of marked) expect(m).toMatchObject({ status: "failed", error: "own_site" });
+    // an unrelated host is unaffected
+    await run(msg(job()));
+    expect(marked[4]).toMatchObject({ status: "ok" });
+  });
+
   it("a followed lnkd.in destination is recorded as destDomain: log field, blob10, none otherwise", async () => {
     const short = "https://lnkd.in/dAbc123";
     const go = "https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fexample.com%2Fpost";
     routes[short] = () => new Response(null, { status: 301, headers: { location: go } });
     routes[go] = () => htmlRes("<html><head><title>Leaving</title></head><body><p>You are leaving LinkedIn</p></body></html>");
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((l: unknown) => void lines.push(String(l)));
     await run(msg(job({ url: short })));
+    spy.mockRestore();
     expect(metrics[0]!.blobs).toHaveLength(10);
     expect(metrics[0]!.blobs![9]).toBe("example.com");
+    const parseLine = lines.map((l) => JSON.parse(l) as Record<string, unknown>).find((o) => o.event === "parse");
+    expect(parseLine?.destDomain).toBe("example.com");
 
     await run(msg(job({ force: true })));
     expect(metrics[1]!.blobs![9]).toBe("");
+  });
+
+  it("destDomain is still recorded when the destination fetch fails", async () => {
+    const short = "https://lnkd.in/dFail99";
+    const go = "https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fexample.com%2Fgone";
+    routes[short] = () => new Response(null, { status: 301, headers: { location: go } });
+    routes[go] = () => htmlRes("<html><head><title>Leaving</title></head><body><p>You are leaving LinkedIn</p></body></html>");
+    routes["https://example.com/gone"] = () => htmlRes("gone", 404);
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((l: unknown) => void lines.push(String(l)));
+    const warn = vi.spyOn(console, "warn").mockImplementation((l: unknown) => void lines.push(String(l)));
+    await run(msg(job({ url: short })));
+    spy.mockRestore();
+    warn.mockRestore();
+    expect(marked[0]).toMatchObject({ status: "failed" });
+    expect(metrics[0]!.blobs![9]).toBe("example.com");
+    const parseLine = lines.map((l) => JSON.parse(l) as Record<string, unknown>).find((o) => o.event === "parse");
+    expect(parseLine?.destDomain).toBe("example.com");
   });
 });

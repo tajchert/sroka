@@ -100,8 +100,15 @@ export function isBlockedHost(hostname: string, ownHosts: readonly string[] = []
   if (h === "localhost" || h.endsWith(".localhost")) return true;
   if (h.endsWith(".local") || h.endsWith(".internal") || h.endsWith(".home.arpa") || h.endsWith(".lan") || h.endsWith(".intranet")) return true;
   if (!h.includes(".")) return true; // single-label intranet names
+  return isOwnHost(h, ownHosts);
+}
+
+/** true if `host` is one of `ownHosts` or a subdomain of one (case-insensitive, trailing dots ignored). */
+export function isOwnHost(host: string, ownHosts: readonly string[]): boolean {
+  const h = host.toLowerCase().replace(/\.+$/, "");
+  if (!h) return false;
   for (const own of ownHosts) {
-    const o = own.toLowerCase().replace(/\.$/, "");
+    const o = own.toLowerCase().replace(/\.+$/, "");
     if (o && (h === o || h.endsWith("." + o))) return true;
   }
   return false;

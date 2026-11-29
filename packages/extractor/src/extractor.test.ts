@@ -9,6 +9,7 @@ import {
   extractArticle,
   FetchError,
   isBlockedHost,
+  isOwnHost,
   processImages,
   rewriteImages,
   safeFetch,
@@ -48,6 +49,14 @@ describe("ssrf", () => {
     expect(isBlockedHost("sroka.app", ["sroka.app"])).toBe(true);
     expect(isBlockedHost("c.sroka.app", ["sroka.app"])).toBe(true);
     expect(isBlockedHost("notsroka.app", ["sroka.app"])).toBe(false);
+  });
+  it("isOwnHost matches subdomains and trailing dots, case-insensitively", () => {
+    expect(isOwnHost("www.sroka.app", ["sroka.app"])).toBe(true);
+    expect(isOwnHost("SROKA.app.", ["sroka.app"])).toBe(true);
+    expect(isOwnHost("sroka.app", ["sroka.app."])).toBe(true);
+    expect(isOwnHost("notsroka.app", ["sroka.app"])).toBe(false);
+    expect(isOwnHost("example.com", ["sroka.app"])).toBe(false);
+    expect(isOwnHost("", [""])).toBe(false);
   });
 });
 

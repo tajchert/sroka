@@ -25,7 +25,7 @@ Both commits end with the requested Co-Authored-By line. I added no dependencies
 **Implemented, workers/parser**
 - **Flow:** checks the shared cache first (public jobs without `force`), then loads raw HTML or `safeFetch`es, then `buildContent`. R2 files go under `content/{id}/` or `private/{userId}/{id}/`, then the D1 `content` row (public only), then `LIBRARY.getByName(userId).markParsed(itemId, result)`.
 - **Retries:** transient errors get `message.retry` with backoff of 30·2ⁿ s. After the 3rd retry (attempt 4) the job is marked `failed` directly.
-- **Permanent failures:** http 4xx, `not_html`, `blocked_url`, `extract_failed`, `raw_missing` go straight to `markParsed` failed.
+- **Permanent failures:** http 4xx, `not_html`, `blocked_url`, `own_site` (the URL is one of our own hosts or a subdomain; no fetch or render), `extract_failed`, `raw_missing` go straight to `markParsed` failed.
 - **DLQ:** the `sroka-parse-dlq` branch marks items failed with `parse_failed`.
 - **Bad messages:** malformed messages are acked and dropped.
 - `env.ts` declares a minimal local `LIBRARY` RPC interface instead of importing the DO type.

@@ -18,6 +18,7 @@ import {
   safeFetch,
   hnItemId,
   isLinkedInShortLink,
+  isOwnHost,
   linkedinDestination,
   tweetRef,
 } from "@sroka/extractor";
@@ -108,6 +109,11 @@ export function failedResult(job: ParseJob, error: string): ParseResult {
     error,
     parserVersion: PARSER_VERSION,
   };
+}
+
+/** Triggers that mean "this host is bot-walling us": a live wall marker only skips a render for these. */
+function isWallTrigger(trigger: string): boolean {
+  return trigger === "challenge" || BOT_WALL_STATUSES.some((s) => trigger === `http_${s}`);
 }
 
 export function ownHosts(env: ParserEnv): string[] {
@@ -267,7 +273,7 @@ export async function processJob(
   }
   // Our own pages (sroka.app, API, content origin) are never parsed: safeFetch would refuse them as blocked_url anyway,
   // and a render/fallback fetch of them is wasted work. Public and captured jobs alike.
-  if (ownHosts(env).includes(hostOf(job.url).toLowerCase())) return failedResult(job, "own_site");
+  if (isOwnHost(hostOf(job.url), ownHosts(env))) return failedResult(job, "own_site");
   const hash = await urlHash(canonical);
   const now = deps.now();
   const sharedCache = !isPrivate && sharesCacheKey(job.url, canonical);
@@ -429,7 +435,7 @@ export async function processJob(
   if (trigger) {
     if (rule?.render === "never" || !renderEnabled(env)) {
       stats.fallbackOutcome = "disabled";
-    } else if (rule?.render !== "always" && (await hasWallMarker(env, displayDomain(pageUrl), now))) {
+    } else if (rule?.render !== "always" && isWallTrigger(trigger) && (await hasWallMarker(env, displayDomain(pageUrl), now))) {
       // This host bot-walled a render in the last 24 h: skip Browser Run and the budget.
       stats.fallbackOutcome = "failed";
       stats.errorDetail = "render_skipped_bot_wall";

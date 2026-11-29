@@ -128,4 +128,38 @@ describe("render bot-wall marker", () => {
     expect(marked).toHaveLength(1);
     expect(await markers()).toEqual([]);
   });
+
+  it("a marked host still renders when the trigger is not wall-like (short page)", async () => {
+    await base.DB.prepare("INSERT INTO render_budget (key, count, expires_at) VALUES ('w:example.com', 1, ?1)").bind(Date.now() + 3_600_000).run();
+    vi.spyOn(globalThis, "fetch").mockImplementation((async () =>
+      new Response("<html><body><article><p>tiny</p></article></body></html>", { status: 200, headers: { "content-type": "text/html" } })) as never);
+    renderHtml = RENDERED;
+    await run(job());
+    expect(quickAction).toHaveBeenCalledTimes(1);
+    expect(marked[0]).toMatchObject({ status: "ok" });
+  });
+
+  it("a marked host is skipped for a 403 trigger", async () => {
+    await base.DB.prepare("INSERT INTO render_budget (key, count, expires_at) VALUES ('w:example.com', 1, ?1)").bind(Date.now() + 3_600_000).run();
+    await run(job());
+    expect(quickAction).not.toHaveBeenCalled();
+    expect((await lastAttempt()).error_detail).toBe("render_skipped_bot_wall");
+  });
+
+  it("no marker on render_extract_failed (render ok, no challenge, nothing extracted)", async () => {
+    renderHtml = "<html><body></body></html>";
+    await run(job());
+    expect(quickAction).toHaveBeenCalledTimes(1);
+    expect((await lastAttempt()).error_detail).toBe("render_extract_failed");
+    expect(await markers()).toEqual([]);
+  });
+
+  it("no marker when the render itself fails (r.ok === false)", async () => {
+    quickAction.mockImplementation(async () => Response.json({ success: false, errors: [{ message: "boom" }] }, { status: 500 }));
+    await run(job());
+    expect(quickAction).toHaveBeenCalledTimes(1);
+    expect((await lastAttempt()).fallback_outcome).toBe("failed");
+    expect((await lastAttempt()).error_detail).not.toBe("render_bot_wall");
+    expect(await markers()).toEqual([]);
+  });
 });

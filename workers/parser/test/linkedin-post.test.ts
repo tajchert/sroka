@@ -23,8 +23,11 @@ const postPage = `<!doctype html><html><head><title>A short demo post | Jane Doe
 let marked: ParseResult[];
 let fetched: string[];
 let fetchMock: ReturnType<typeof vi.spyOn>;
+const quickAction = vi.fn();
 const env = (): ParserEnv => ({
   ...base,
+  BROWSER_RENDER_ENABLED: "true",
+  BROWSER: { quickAction } as never,
   LIBRARY: {
     getByName: () => ({
       markParsed: async (_id: string, result: ParseResult) => {
@@ -53,6 +56,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   marked = [];
   fetched = [];
+  quickAction.mockReset();
   await base.DB.exec("DELETE FROM content");
   await base.DB.exec("DELETE FROM content_refs");
   fetchMock = vi.spyOn(globalThis, "fetch");
@@ -73,5 +77,6 @@ describe("LinkedIn posts", () => {
     stubWeb({ [POST]: () => html(wall) });
     await run(POST);
     expect(marked[0]).toMatchObject({ status: "failed", error: "bot_wall" });
+    expect(quickAction).not.toHaveBeenCalled();
   });
 });

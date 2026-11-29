@@ -393,6 +393,13 @@ export async function processJob(
     fetchErr = e;
   }
 
+  // A LinkedIn post (JSON-LD) is complete however short it is: never `partial`, never rendered.
+  const linkedinPostRule = (h: string, u: string): void => {
+    if (isLinkedInPostUrl(u) && extractLinkedInPost(h, u)) {
+      extractOptions.minTextChars = 1;
+      minChars = 1;
+    }
+  };
   // 2a. extract (cheap) and decide whether the Browser Run fallback is needed (never for captured HTML)
   let wall: BotWall | null = null;
   let chosen: Extracted | null = null;
@@ -404,14 +411,11 @@ export async function processJob(
   if (apiArticle) chosen = apiArticle;
   else if (html !== null) {
     wall = isPrivate ? null : detectBotWall(html);
-    // LinkedIn's sign-in wall in place of a post is a block (reason "The site blocks Sroka."), not an article.
-    if (!wall && !isPrivate && isLinkedInAuthwall(html, baseUrl)) wall = "challenge";
+    // LinkedIn's sign-in wall in place of a post is a block ("The site blocks Sroka."), not an article, and a render
+    // would only show the same wall: fail now, no Browser Run.
+    if (!isPrivate && isLinkedInAuthwall(html, baseUrl)) return failedResult(job, "bot_wall");
     if (wall !== "challenge") chosen = safeExtract(html, baseUrl, extractOptions, job.itemId);
-    // A LinkedIn post (JSON-LD) is complete however short it is: never `partial`, never rendered.
-    if (chosen && isLinkedInPostUrl(baseUrl) && extractLinkedInPost(html, baseUrl)) {
-      extractOptions.minTextChars = 1;
-      minChars = 1;
-    }
+    if (chosen) linkedinPostRule(html, baseUrl);
     paywallMarker = !isPrivate && !!chosen && paywallOn(html, baseUrl);
     paywalled = paywallMarker && chosen!.text.length < PAYWALL_MAX_TEASER_CHARS;
   }
@@ -423,11 +427,13 @@ export async function processJob(
       // A capture of a PDF (e.g. Chrome's PDF viewer) has no text: the fetched file wins (D18).
       if (res.kind === "pdf") return await fetchedPdf(res);
       const fhtml = decodeHtml(res.bytes, res.contentType);
-      const fex = detectBotWall(fhtml) === "challenge" ? null : safeExtract(fhtml, res.url, extractOptions, job.itemId);
+      const fex =
+        detectBotWall(fhtml) === "challenge" || isLinkedInAuthwall(fhtml, res.url) ? null : safeExtract(fhtml, res.url, extractOptions, job.itemId);
       if (!fex) {
         stats.fallbackOutcome = "failed";
         stats.errorDetail = "fetch_extract_failed";
       } else {
+        linkedinPostRule(fhtml, res.url);
         stats.fallbackOutcome = fex.text.length >= minChars ? "ok" : "partial";
         if (!chosen || fex.text.length > chosen.text.length) {
           chosen = fex;
@@ -475,13 +481,14 @@ export async function processJob(
         stats.fallbackOutcome = "failed";
         stats.errorDetail = r.error;
       } else {
-        const rWall = detectBotWall(r.html);
+        const rWall = detectBotWall(r.html) ?? (isLinkedInAuthwall(r.html, r.finalUrl) ? "challenge" : null);
         const rex = rWall === "challenge" ? null : safeExtract(r.html, r.finalUrl, extractOptions, job.itemId);
         if (!rex) {
           stats.fallbackOutcome = "failed";
           stats.errorDetail = rWall === "challenge" ? "render_bot_wall" : "render_extract_failed";
           if (rWall === "challenge") await setWallMarker(env, displayDomain(pageUrl), now);
         } else {
+          linkedinPostRule(r.html, r.finalUrl);
           const better = !chosen || rex.text.length >= minChars || rex.text.length > chosen.text.length;
           stats.fallbackOutcome = rex.text.length >= minChars ? "ok" : "partial";
           if (better) {

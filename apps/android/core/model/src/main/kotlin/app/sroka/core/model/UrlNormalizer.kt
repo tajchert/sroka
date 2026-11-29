@@ -20,16 +20,20 @@ object UrlNormalizer {
         "igshid", "ref_src", "_hsenc", "_hsmktg", "yclid",
     )
 
-    fun isTrackingParam(name: String): Boolean {
+    /** `rcm` (the sharer's member id on LinkedIn share links) is tracking only on LinkedIn hosts. */
+    private fun isLinkedInHost(host: String) =
+        host == "linkedin.com" || host.endsWith(".linkedin.com") || host == "lnkd.in" || host.endsWith(".lnkd.in")
+
+    fun isTrackingParam(name: String, host: String = ""): Boolean {
         val n = name.lowercase()
-        return n.startsWith("utm_") || n in TRACKING_PARAMS
+        return n.startsWith("utm_") || n in TRACKING_PARAMS || (n == "rcm" && isLinkedInHost(host.lowercase()))
     }
 
     /** Canonical form of [input], or null if it is not an absolute http(s) URL. */
     fun normalize(input: String): String? {
         val u = parse(input) ?: return null
         val kept = u.query?.let(::parseQuery).orEmpty()
-            .filterNot { isTrackingParam(it.first) }
+            .filterNot { isTrackingParam(it.first, u.host) }
             .sortedWith { a, b -> a.first.compareTo(b.first) } // sortedWith is stable
         val query = if (kept.isEmpty()) {
             ""

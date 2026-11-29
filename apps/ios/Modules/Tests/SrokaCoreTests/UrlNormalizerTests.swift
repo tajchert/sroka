@@ -26,6 +26,9 @@ struct UrlNormalizerTests {
         ("https://example.com/a?q=hello world", "https://example.com/a?q=hello+world"),
         // api.md §13 example
         ("HTTPS://Example.COM:443/Path?utm_source=x&b=2&a=1#top", "https://example.com/Path?a=1&b=2"),
+        ("https://www.linkedin.com/posts/x-share-1-ab/?utm_source=s&rcm=ACoAAA5p&id=5", "https://www.linkedin.com/posts/x-share-1-ab/?id=5"),
+        ("https://lnkd.in/p/abc?rcm=ACoAAA5p", "https://lnkd.in/p/abc"),
+        ("https://example.com/a?rcm=keep&id=5", "https://example.com/a?id=5&rcm=keep"),
     ]
 
     @Test func `Shared vectors normalise`() {

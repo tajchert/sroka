@@ -18,9 +18,15 @@ public enum UrlNormalizer {
         "igshid", "ref_src", "_hsenc", "_hsmktg", "yclid",
     ]
 
-    public static func isTrackingParam(_ name: String) -> Bool {
+    /// `rcm` (the sharer's member id on LinkedIn share links) is tracking only on LinkedIn hosts.
+    private static func isLinkedInHost(_ host: String) -> Bool {
+        host == "linkedin.com" || host.hasSuffix(".linkedin.com") || host == "lnkd.in" || host.hasSuffix(".lnkd.in")
+    }
+
+    public static func isTrackingParam(_ name: String, host: String = "") -> Bool {
         let lowered = jsLowercased(name)
         return lowered.utf8.starts(with: "utm_".utf8) || trackingParams.contains(lowered)
+            || (lowered == "rcm" && isLinkedInHost(host.lowercased()))
     }
 
     /// Canonical form of `input`, or nil if it is not an absolute http(s) URL with a host.
@@ -34,7 +40,7 @@ public enum UrlNormalizer {
             if !stripped.isEmpty, let reparsed = parseHost(Array(stripped.utf8)) { parsed.host = reparsed }
         }
         var kept: [(index: Int, name: String, value: String)] = []
-        for (index, pair) in parseQuery(parsed.query ?? "").enumerated() where !isTrackingParam(pair.name) {
+        for (index, pair) in parseQuery(parsed.query ?? "").enumerated() where !isTrackingParam(pair.name, host: parsed.host) {
             kept.append((index, pair.name, pair.value))
         }
         kept.sort { lhs, rhs in

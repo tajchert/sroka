@@ -29,9 +29,14 @@ export const TRACKING_PARAMS: ReadonlySet<string> = new Set([
   "_hsenc",
   "_hsmktg",
   "yclid",
-  // LinkedIn share links: `rcm` is the sharer's member id
-  "rcm",
 ]);
+
+/** Tracking params that only mean so on LinkedIn hosts: `rcm` is the sharer's member id (other sites may use `rcm`). */
+const LINKEDIN_PARAMS: ReadonlySet<string> = new Set(["rcm"]);
+
+function isLinkedInHost(host: string): boolean {
+  return host === "linkedin.com" || host.endsWith(".linkedin.com") || host === "lnkd.in" || host.endsWith(".lnkd.in");
+}
 
 export class InvalidUrlError extends Error {
   constructor(message = "invalid_url") {
@@ -40,9 +45,9 @@ export class InvalidUrlError extends Error {
   }
 }
 
-export function isTrackingParam(name: string): boolean {
+export function isTrackingParam(name: string, host = ""): boolean {
   const n = name.toLowerCase();
-  return n.startsWith("utm_") || TRACKING_PARAMS.has(n);
+  return n.startsWith("utm_") || TRACKING_PARAMS.has(n) || (LINKEDIN_PARAMS.has(n) && isLinkedInHost(host.toLowerCase()));
 }
 
 /** True if `s` parses as an absolute http(s) URL. */
@@ -73,7 +78,7 @@ export function normalizeUrl(input: string): string {
   // WHATWG URL already strips default ports and lowercases scheme/host.
 
   const kept: [string, string][] = [];
-  for (const [k, v] of u.searchParams) if (!isTrackingParam(k)) kept.push([k, v]);
+  for (const [k, v] of u.searchParams) if (!isTrackingParam(k, u.hostname)) kept.push([k, v]);
   kept.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)); // Array#sort is stable
   if (kept.length === 0) {
     u.search = "";

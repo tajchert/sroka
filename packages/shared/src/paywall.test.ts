@@ -27,4 +27,9 @@ describe("alwaysCapture", () => {
     expect(alwaysCapture("https://notreddit.com/")).toBe(false);
     expect(alwaysCapture("not a url")).toBe(false);
   });
+  it("matches nytimes and medium (server fetch and render are bot-walled)", () => {
+    expect(alwaysCapture("https://www.nytimes.com/2025/04/29/world/asia/x.html")).toBe(true);
+    expect(alwaysCapture("https://medium.com/getir/x-5de30d3c5a58")).toBe(true);
+    expect(alwaysCapture("https://nytimes.com.evil.example/")).toBe(false);
+  });
 });

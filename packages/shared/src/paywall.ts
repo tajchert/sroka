@@ -22,10 +22,11 @@ export function detectPaywall(html: string): boolean {
 }
 
 /**
- * Sites that block server fetches outright (and serve challenges to headless browsers), so the extension always
- * sends the rendered page for them instead of only on paywalls. Matches the host and its subdomains.
+ * Sites that block server fetches outright (and serve challenges to headless browsers; NYT and Medium show up in
+ * parse_attempts as `render_bot_wall`), so the extension always sends the rendered page for them instead of only on
+ * paywalls. Matches the host and its subdomains.
  */
-const ALWAYS_CAPTURE_HOSTS: readonly string[] = ["reddit.com"];
+const ALWAYS_CAPTURE_HOSTS: readonly string[] = ["reddit.com", "nytimes.com", "medium.com"];
 
 export function alwaysCapture(url: string): boolean {
   let host: string;

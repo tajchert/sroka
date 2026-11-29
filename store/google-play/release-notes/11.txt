@@ -1,0 +1,3 @@
+- Clearer messages when an article can't be saved: "The site blocks Sroka." for sites that refuse us, and "It's a Sroka page." for Sroka's own pages.
+- LinkedIn share links are cleaned of the sharer's tracking id.
+- Server-side, already live: LinkedIn post links save the full post, and links to PDFs save as PDFs.

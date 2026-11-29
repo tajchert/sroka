@@ -358,6 +358,15 @@ describe("paywall detection", () => {
     expect((await attempts())[0]).toMatchObject({ method: "render", error_code: "paywalled" });
   });
 
+  it("page with paywall markup but a full-length article (>= 8000 chars) stays ok", async () => {
+    const FULL = `<!doctype html><html><head><title>Full</title>${LD}</head><body><article><h1>Full</h1><p>${para.repeat(100)}</p></article></body></html>`;
+    routes[URL1] = () => htmlRes(FULL);
+    await run(msg(job()));
+    expect(marked[0]).toMatchObject({ status: "ok" });
+    expect(marked[0]!.error).toBeUndefined();
+    expect((await text(marked[0]!)).length).toBeGreaterThanOrEqual(8000);
+  });
+
   it("long page with paywall markup is still partial (full text kept)", async () => {
     routes[URL1] = () => htmlRes(PAYWALLED_LONG);
     await run(msg(job()));

@@ -16,6 +16,12 @@ const MARKERS: readonly RegExp[] = [
   />\s*Member-only story\s*</,
 ];
 
+/**
+ * Text this long is the whole article, not a teaser: paywall markup on such a page (e.g. JSON-LD
+ * `isAccessibleForFree: false` on a free-to-read site) is a false positive and must not mark the page `paywalled`.
+ */
+export const PAYWALL_MAX_TEASER_CHARS = 8000;
+
 export function detectPaywall(html: string): boolean {
   for (const m of html.matchAll(LD_JSON)) if (NOT_FREE.test(m[1] ?? "")) return true;
   return MARKERS.some((re) => re.test(html));

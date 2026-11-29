@@ -21,7 +21,7 @@ import {
   linkedinDestination,
   tweetRef,
 } from "@sroka/extractor";
-import { displayDomain, hashId, log, normalizeUrl, PARSER_VERSION, r2Keys, urlHash, uuidv7, type ParseJob, type ParseResult } from "@sroka/shared";
+import { displayDomain, hashId, PAYWALL_MAX_TEASER_CHARS, log, normalizeUrl, PARSER_VERSION, r2Keys, urlHash, uuidv7, type ParseJob, type ParseResult } from "@sroka/shared";
 import type { ParserEnv } from "./env.ts";
 import { deletePrefix } from "./gc.ts";
 import { processPdfJob } from "./pdf.ts";
@@ -363,7 +363,7 @@ export async function processJob(
   else if (html !== null) {
     wall = isPrivate ? null : detectBotWall(html);
     if (wall !== "challenge") chosen = safeExtract(html, baseUrl, extractOptions, job.itemId);
-    paywalled = !isPrivate && !!chosen && detectPaywall(html);
+    paywalled = !isPrivate && !!chosen && chosen.text.length < PAYWALL_MAX_TEASER_CHARS && detectPaywall(html);
   }
   // 2a'. A capture with little text (cookie/consent wall, collapsed or not-yet-loaded content): try a plain server
   // fetch and keep whichever text is longer. The result stays private either way (no render, no shared cache).
@@ -383,7 +383,7 @@ export async function processJob(
         if (!chosen || fex.text.length > chosen.text.length) {
           chosen = fex;
           baseUrl = res.url;
-          paywalled = detectPaywall(fhtml);
+          paywalled = fex.text.length < PAYWALL_MAX_TEASER_CHARS && detectPaywall(fhtml);
           stats.method = "fetch";
           stats.httpStatus = res.status;
         }
@@ -431,7 +431,7 @@ export async function processJob(
           stats.fallbackOutcome = rex.text.length >= minChars ? "ok" : "partial";
           if (better) {
             chosen = rex;
-            paywalled = detectPaywall(r.html);
+            paywalled = rex.text.length < PAYWALL_MAX_TEASER_CHARS && detectPaywall(r.html);
             baseUrl = r.finalUrl;
             stats.method = "render";
             if (r.httpStatus !== null) stats.httpStatus = r.httpStatus;

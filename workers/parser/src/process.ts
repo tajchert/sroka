@@ -71,6 +71,8 @@ export interface JobStats {
   httpStatus?: number;
   /** Extra failure detail (render error, render_budget). */
   errorDetail?: string;
+  /** Domain of the destination a followed short link (lnkd.in) led to; unset when none was followed. */
+  destDomain?: string;
 }
 
 function hostOf(url: string): string {
@@ -263,6 +265,9 @@ export async function processJob(
   } catch {
     return failedResult(job, "invalid_url");
   }
+  // Our own pages (sroka.app, API, content origin) are never parsed: safeFetch would refuse them as blocked_url anyway,
+  // and a render/fallback fetch of them is wasted work. Public and captured jobs alike.
+  if (ownHosts(env).includes(hostOf(job.url).toLowerCase())) return failedResult(job, "own_site");
   const hash = await urlHash(canonical);
   const now = deps.now();
   const sharedCache = !isPrivate && sharesCacheKey(job.url, canonical);
@@ -347,6 +352,7 @@ export async function processJob(
         extractOptions = optionsFor(rule);
         minChars = rule?.minTextChars ?? PARTIAL_BELOW_CHARS;
         pageUrl = stripParams(dest, rule?.stripParams);
+        stats.destDomain = displayDomain(dest) || hostOf(dest);
         html = null;
         baseUrl = dest;
         const target = await safeFetch(pageUrl, { ...fetchOptions, ...(rule?.userAgent === "browser" ? { userAgent: BROWSER_UA } : {}) });

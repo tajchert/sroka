@@ -34,6 +34,7 @@ export async function reportParse(env: ParserEnv, r: AttemptReport): Promise<voi
     status: result.status,
     error: result.error,
     errorDetail: stats.errorDetail,
+    destDomain: stats.destDomain ?? "",
     source,
     method,
     fallbackOutcome,
@@ -51,7 +52,7 @@ export async function reportParse(env: ParserEnv, r: AttemptReport): Promise<voi
   });
   writeMetric(env.METRICS, {
     event: "parse",
-    blobs: [domain, result.status, result.error ?? "", source, stats.cacheHit ? "hit" : "miss", method, fallbackOutcome, ruleApplied ? "1" : "0"],
+    blobs: [domain, result.status, result.error ?? "", source, stats.cacheHit ? "hit" : "miss", method, fallbackOutcome, ruleApplied ? "1" : "0", stats.destDomain ?? ""],
     doubles: [r.durationMs, stats.bytes ?? 0, stats.images ?? 0, stats.renderMs ?? 0, stats.textChars ?? 0, r.attempt],
     index: domain,
   });

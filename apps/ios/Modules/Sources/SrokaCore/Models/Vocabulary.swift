@@ -27,6 +27,7 @@ public enum Vocabulary {
         static let noResponse = "The site didn't respond."
         static let tooLarge = "The page is too large."
         static let notArticle = "It isn't an article."
+        static let ownSite = "It's a Sroka page."
     }
 
     private static let exact: [String: String] = [
@@ -46,6 +47,7 @@ public enum Vocabulary {
         "render_too_large": Reason.tooLarge,
         "pdf_too_large": Reason.tooLarge,
         "not_html": Reason.notArticle,
+        "own_site": Reason.ownSite,
     ]
 
     /// Plain-language reason for an item's `parseError` code (never show the raw code). nil when there

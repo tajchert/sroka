@@ -31,6 +31,7 @@ const REASONS = {
   noResponse: "The site didn't respond.",
   tooLarge: "The page is too large.",
   notArticle: "It isn't an article.",
+  ownSite: "It's a Sroka page.",
 } as const;
 
 const EXACT: Record<string, string> = {
@@ -50,6 +51,7 @@ const EXACT: Record<string, string> = {
   render_too_large: REASONS.tooLarge,
   pdf_too_large: REASONS.tooLarge,
   not_html: REASONS.notArticle,
+  own_site: REASONS.ownSite,
 };
 
 /**

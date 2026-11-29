@@ -1,7 +1,7 @@
 package app.sroka.feature.reader.impl
 
 /** Plain-language reason a page could not be saved as text (shared vocabulary with web and the extension). */
-enum class FailureReason { BOT_WALL, PAYWALLED, GONE, NO_RESPONSE, TOO_LARGE, NOT_ARTICLE }
+enum class FailureReason { BOT_WALL, PAYWALLED, GONE, NO_RESPONSE, TOO_LARGE, NOT_ARTICLE, OWN_SITE }
 
 /**
  * Maps the server's `parseError` code to a [FailureReason]; null for anything else (no reason sentence is shown).
@@ -18,6 +18,7 @@ fun failureReason(parseError: String?): FailureReason? {
             code == "too_many_redirects" || code == "bad_redirect" -> FailureReason.NO_RESPONSE
         code == "too_large" || code == "render_too_large" || code == "pdf_too_large" -> FailureReason.TOO_LARGE
         code == "not_html" -> FailureReason.NOT_ARTICLE
+        code == "own_site" -> FailureReason.OWN_SITE
         else -> null
     }
 }

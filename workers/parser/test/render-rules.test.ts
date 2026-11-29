@@ -119,7 +119,7 @@ describe("Browser Run fallback", () => {
 
     expect(metrics).toHaveLength(1);
     const p = metrics[0]!;
-    expect(p.blobs).toEqual(["parse", "example.com", "ok", "", "fetch", "miss", "render", "ok", "0"]);
+    expect(p.blobs).toEqual(["parse", "example.com", "ok", "", "fetch", "miss", "render", "ok", "0", ""]);
     expect(p.doubles).toHaveLength(6);
     expect(p.doubles![4]).toBe(row!.text_chars);
     expect(p.doubles![5]).toBe(1);
@@ -508,5 +508,35 @@ describe("lnkd.in destinations", () => {
     await run(msg(job({ url: SHORTLINK, force: true })));
     expect(marked[1]).toMatchObject({ status: "failed", error: "site_disabled" });
     expect(fetched.map((f) => f.url)).toEqual([SHORTLINK, go]);
+  });
+});
+
+describe("own-site saves and destDomain telemetry", () => {
+  it("a public job for our own host fails own_site without any fetch or render", async () => {
+    const own = "http://localhost:8787/app";
+    await run(msg(job({ url: own })));
+    expect(fetched).toEqual([]);
+    expect(quickAction).not.toHaveBeenCalled();
+    expect(marked[0]).toMatchObject({ status: "failed", error: "own_site" });
+  });
+
+  it("a captured job for our own host fails own_site too (the raw capture is never read)", async () => {
+    await run(msg(job({ url: "http://127.0.0.1:8787/x", rawKey: r2Keys.raw("u1", ITEM) })));
+    expect(fetched).toEqual([]);
+    expect(quickAction).not.toHaveBeenCalled();
+    expect(marked[0]).toMatchObject({ status: "failed", error: "own_site" });
+  });
+
+  it("a followed lnkd.in destination is recorded as destDomain: log field, blob10, none otherwise", async () => {
+    const short = "https://lnkd.in/dAbc123";
+    const go = "https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fexample.com%2Fpost";
+    routes[short] = () => new Response(null, { status: 301, headers: { location: go } });
+    routes[go] = () => htmlRes("<html><head><title>Leaving</title></head><body><p>You are leaving LinkedIn</p></body></html>");
+    await run(msg(job({ url: short })));
+    expect(metrics[0]!.blobs).toHaveLength(10);
+    expect(metrics[0]!.blobs![9]).toBe("example.com");
+
+    await run(msg(job({ force: true })));
+    expect(metrics[1]!.blobs![9]).toBe("");
   });
 });

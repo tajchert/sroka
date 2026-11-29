@@ -583,6 +583,7 @@ private fun FailureReason.messageRes(): Int = when (this) {
     FailureReason.NO_RESPONSE -> R.string.feature_reader_failed_reason_no_response
     FailureReason.TOO_LARGE -> R.string.feature_reader_failed_reason_too_large
     FailureReason.NOT_ARTICLE -> R.string.feature_reader_failed_reason_not_article
+    FailureReason.OWN_SITE -> R.string.feature_reader_failed_reason_own_site
 }
 
 @Composable

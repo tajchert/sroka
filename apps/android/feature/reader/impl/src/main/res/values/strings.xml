@@ -59,6 +59,7 @@
     <string name="feature_reader_failed_reason_no_response">The site didn\u2019t respond.</string>
     <string name="feature_reader_failed_reason_too_large">The page is too large.</string>
     <string name="feature_reader_failed_reason_not_article">It isn\u2019t an article.</string>
+    <string name="feature_reader_failed_reason_own_site">It\u2019s a Sroka page.</string>
     <!-- End-of-article card -->
     <string name="feature_reader_finished">Finished</string>
     <string name="feature_reader_finished_minutes">Finished \u00b7 %1$d min</string>

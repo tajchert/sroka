@@ -259,7 +259,8 @@ describe("parser queue consumer", () => {
       ["https://example.com/404", () => new Response("x", { status: 404 }), "http_404"],
       ["https://example.com/pdf", () => new Response("%PDF", { headers: { "content-type": "application/pdf" } }), "not_html"],
       ["https://example.com/empty", () => html("<html><body></body></html>"), "extract_failed"],
-      ["http://127.0.0.1/admin", () => html(), "blocked_url"],
+      ["http://10.0.0.1/admin", () => html(), "blocked_url"],
+      ["http://localhost:8787/app", () => html(), "own_site"],
     ];
     for (const [url, r, err] of cases) {
       stubWeb({ [url]: r });

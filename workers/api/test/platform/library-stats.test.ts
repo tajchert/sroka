@@ -73,6 +73,12 @@ describe("D1 library_stats (alarm maintenance)", () => {
     await lib.applyOps("d", [add(uuidv7(), "https://stats-nouser.example/", T0)]);
     await maintain(lib);
     expect(await statsRow(userId)).toBeNull();
+
+    // The skipped write is not remembered: once the user exists, the same (unchanged) counts are written.
+    await insertUser(userId);
+    await setMeta(lib, "stats_flushed_at", 0);
+    await maintain(lib);
+    expect((await statsRow(userId))?.items).toBe(1);
   });
 
   it("a D1 failure is logged and never fails the alarm; the next maintenance retries", async () => {
@@ -125,7 +131,7 @@ describe("Analytics Engine save events from POST /v1/sync/push", () => {
   }
   const push = (ops: unknown[]) => ({ deviceId: "dev1", ops });
 
-  it("one save per freshly applied item.add; replays, rejects and other ops don't count; source from the client", async () => {
+  it("one save per applied item.add; replays, rejects and other ops don't count; source from the client", async () => {
     const m = recorder();
     const { call: req } = makeApp({ METRICS: m.METRICS });
     const id = uuidv7();

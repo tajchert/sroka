@@ -15,7 +15,7 @@ syncRoutes.post("/push", async (c) => {
   // Ops are validated one by one inside applyOps (invalid → rejected "invalid_op").
   const { response, parseJobs, addsApplied } = await library(c).applyOps(parsed.data.deviceId, parsed.data.ops);
   await enqueueParseJobs(c.env, parseJobs, c.var.userId);
-  // One `save` per freshly applied item.add (rejected ops and replays of an already-applied opId don't count).
+  // One `save` per applied item.add, re-adds of a duplicate URL included like REST saves (rejected ops and replays of an already-applied opId don't count).
   // The REST save routes emit their own `save` and don't go through here, so nothing is counted twice. Capped
   // below Analytics Engine's 250 data points per invocation (a bigger offline batch under-counts; sync_push has totals).
   const adds = Math.min(addsApplied ?? 0, MAX_SAVE_POINTS);

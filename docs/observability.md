@@ -139,7 +139,7 @@ q "SELECT key, count FROM render_budget WHERE key LIKE 'g:%' OR count >= 20 ORDE
 
 - REST `POST /v1/items`: the request's `source` (`extension`, `web`, `share`, ... default `api`); blob3 `ok` (new or
   duplicate re-add) or the reject reason. `POST /v1/items/pdf`: `pdf:<source>`, blob3 `ok` / `duplicate` / error.
-- `POST /v1/sync/push` (`workers/api/src/routes/sync.ts`): one point per freshly applied `item.add` op, blob3 `ok`.
+- `POST /v1/sync/push` (`workers/api/src/routes/sync.ts`): one point per applied `item.add` op (re-adding an already-saved URL counts too, as on the REST save route), blob3 `ok`.
   blob2 from the request `User-Agent`: `android` (`Sroka-Android/…`), `ios` (`Sroka-iOS/…`), else `sync`. Rejected
   ops and retried pushes (an opId already applied) emit nothing. At most 200 points per push (Analytics Engine allows
   250 per invocation); a bigger offline batch under-counts, `sync_push` double2 still has the applied-op total.

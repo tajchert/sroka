@@ -704,7 +704,7 @@ export class LibraryDO extends DurableObject<Env> {
       const c = this.store.libraryCounts();
       const snapshot = JSON.stringify(c);
       if (snapshot !== this.store.getMetaText("stats_last")) {
-        await this.env.DB.prepare(
+        const res = await this.env.DB.prepare(
           `INSERT INTO library_stats (user_id, items, unread, archived, favorites, articles, pdfs, updated_at)
            SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE EXISTS (SELECT 1 FROM "user" WHERE id = ?1)
            ON CONFLICT (user_id) DO UPDATE SET items = excluded.items, unread = excluded.unread, archived = excluded.archived,
@@ -713,7 +713,9 @@ export class LibraryDO extends DurableObject<Env> {
           .bind(this.userId(), c.items, c.unread, c.archived, c.favorites, c.articles, c.pdfs, now)
           .run();
         if (this.isDestroyed()) return;
-        this.store.setMetaText("stats_last", snapshot);
+        // Only remember the snapshot once a row exists (0 changes = D1 user missing): otherwise unchanged counts would
+        // never write the row later.
+        if ((res.meta?.changes ?? 0) > 0) this.store.setMetaText("stats_last", snapshot);
       }
       this.store.setMetaNumber("stats_flushed_at", now);
     } catch (e) {
@@ -761,7 +763,6 @@ export class LibraryDO extends DurableObject<Env> {
       await this.ctx.storage.setAlarm(this.nextAlarmAt());
     }
     if (!doMaint || this.isDestroyed()) return;
-    await this.flushLibraryStats(now);
     try {
       await this.flushRefsIfPending(); // retries failed content-ref flushes (errors are swallowed)
       const t0 = Date.now();
@@ -780,5 +781,7 @@ export class LibraryDO extends DurableObject<Env> {
       await this.armAlarm(retryAt);
       log.exception("LibraryDO alarm maintenance failed", e, { event: "do_alarm_sweep_failed", retryInMs: MAINT_RETRY_MS });
     }
+    // Last, so a slow D1 write never delays the content-ref retry or the sweeps (never throws).
+    if (!this.isDestroyed()) await this.flushLibraryStats(now);
   }
 }

@@ -181,8 +181,15 @@ describe("LibraryDO content refs (D1 content_refs)", () => {
       err.mockRestore();
     }
     expect(await refs(c)).toEqual([]);
-    // The failed flush scheduled an early alarm; the alarm flushes the outbox.
-    expect(await runDurableObjectAlarm(lib)).toBe(true);
+    // The failed flush scheduled maintenance (REF_RETRY_MS = 10 min) via maint_due_at; since 8e56b22 the alarm
+    // runs maintenance only when due, so fire it once that time has passed. The alarm flushes the outbox.
+    const realNow = Date.now;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => realNow() + 11 * 60_000);
+    try {
+      expect(await runDurableObjectAlarm(lib)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
     expect(await refs(c)).toEqual([userId]);
     // Re-emitting (backfill) twice is harmless.
     expect(await lib.reemitContentRefs()).toEqual({ refs: 1, pending: 0 });

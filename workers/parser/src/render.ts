@@ -85,6 +85,38 @@ export async function takeRenderBudget(env: ParserEnv, userHash: string, now: nu
   }
 }
 
+/** How long a host that bot-walled a render is not rendered again (decisions D10). */
+export const WALL_MARKER_TTL_MS = DAY;
+
+/** True when `w:{host}` is a live marker. D1 errors are logged and read as "no marker". */
+export async function hasWallMarker(env: ParserEnv, host: string, now: number): Promise<boolean> {
+  if (!host) return false;
+  try {
+    const row = await env.DB.prepare("SELECT 1 AS hit FROM render_budget WHERE key = ?1 AND expires_at > ?2")
+      .bind(`w:${host}`, now)
+      .first<{ hit: number }>();
+    return !!row;
+  } catch (e) {
+    log.warnException("render wall marker read failed", e, { event: "render_wall_marker_failed", op: "read" });
+    return false;
+  }
+}
+
+/** Marks `host` as bot-walled for 24 h. Never throws. */
+export async function setWallMarker(env: ParserEnv, host: string, now: number): Promise<void> {
+  if (!host) return;
+  try {
+    await env.DB.prepare(
+      `INSERT INTO render_budget (key, count, expires_at) VALUES (?1, 1, ?2)
+       ON CONFLICT(key) DO UPDATE SET count = 1, expires_at = ?2`,
+    )
+      .bind(`w:${host}`, now + WALL_MARKER_TTL_MS)
+      .run();
+  } catch (e) {
+    log.warnException("render wall marker write failed", e, { event: "render_wall_marker_failed", op: "write" });
+  }
+}
+
 export interface RenderOptions {
   waitForSelector?: string;
   /** Rule `userAgent: "browser"` → explicit realistic UA (Browser Run's default is already a Chrome UA). */

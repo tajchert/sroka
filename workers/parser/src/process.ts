@@ -25,7 +25,7 @@ import { displayDomain, hashId, PAYWALL_MAX_TEASER_CHARS, log, normalizeUrl, PAR
 import type { ParserEnv } from "./env.ts";
 import { deletePrefix } from "./gc.ts";
 import { processPdfJob } from "./pdf.ts";
-import { renderEnabled, renderPage, takeRenderBudget } from "./render.ts";
+import { hasWallMarker, renderEnabled, renderPage, setWallMarker, takeRenderBudget } from "./render.ts";
 import { loadSiteRule, stripParams } from "./site-rules.ts";
 
 export const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -423,6 +423,10 @@ export async function processJob(
   if (trigger) {
     if (rule?.render === "never" || !renderEnabled(env)) {
       stats.fallbackOutcome = "disabled";
+    } else if (rule?.render !== "always" && (await hasWallMarker(env, displayDomain(pageUrl), now))) {
+      // This host bot-walled a render in the last 24 h: skip Browser Run and the budget.
+      stats.fallbackOutcome = "failed";
+      stats.errorDetail = "render_skipped_bot_wall";
     } else if (!(await takeRenderBudget(env, await hashId(job.userId, 16), now))) {
       stats.fallbackOutcome = "budget";
       stats.errorDetail = "render_budget";
@@ -443,6 +447,7 @@ export async function processJob(
         if (!rex) {
           stats.fallbackOutcome = "failed";
           stats.errorDetail = rWall === "challenge" ? "render_bot_wall" : "render_extract_failed";
+          if (rWall === "challenge") await setWallMarker(env, displayDomain(pageUrl), now);
         } else {
           const better = !chosen || rex.text.length >= minChars || rex.text.length > chosen.text.length;
           stats.fallbackOutcome = rex.text.length >= minChars ? "ok" : "partial";

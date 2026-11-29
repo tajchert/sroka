@@ -6,7 +6,7 @@ import { installChrome, jsonRes, requestJson } from "./test-chrome.ts";
 let c: ReturnType<typeof installChrome>;
 let bodies: Record<string, unknown>[];
 const page = (html: string) => c.scripting.executeScript.mockResolvedValue([{ result: html }] as never);
-const tab = { id: 7, url: "https://medium.com/p/x", title: "X" };
+const tab = { id: 7, url: "https://blog.example/p/x", title: "X" };
 
 beforeEach(async () => {
   c = installChrome();
@@ -36,6 +36,14 @@ describe("saveTab html capture", () => {
     page(html);
     await saveTab({ id: 7, url: "https://www.reddit.com/r/AskReddit/comments/1/q/", title: "Q" });
     expect(bodies[0]).toMatchObject({ html });
+  });
+  it("nytimes and medium: send the rendered html even with capture off (both bot-wall server fetches)", async () => {
+    const html = "<html><body><p>Free</p></body></html>";
+    page(html);
+    await saveTab({ id: 7, url: "https://www.nytimes.com/2025/04/29/world/x.html", title: "N" });
+    await saveTab({ id: 7, url: "https://medium.com/p/x", title: "M" });
+    expect(bodies[0]).toMatchObject({ html });
+    expect(bodies[1]).toMatchObject({ html });
   });
   it("capture on: always sends html", async () => {
     await setSettings({ captureHtml: true });

@@ -14,7 +14,7 @@ class ReaderReasonsTest {
         listOf("http_404", "http_410").forEach { assertEquals(FailureReason.GONE, failureReason(it)) }
         listOf("http_429", "http_500", "http_503", "timeout", "network", "too_many_redirects", "bad_redirect")
             .forEach { assertEquals(it, FailureReason.NO_RESPONSE, failureReason(it)) }
-        listOf("too_large", "render_too_large", "pdf_too_large").forEach { assertEquals(FailureReason.TOO_LARGE, failureReason(it)) }
+        listOf("too_large", "render_too_large", "pdf_too_large", "storage_full").forEach { assertEquals(FailureReason.TOO_LARGE, failureReason(it)) }
         assertEquals(FailureReason.NOT_ARTICLE, failureReason("not_html"))
         assertEquals(FailureReason.OWN_SITE, failureReason("own_site"))
     }

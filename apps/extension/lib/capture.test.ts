@@ -36,4 +36,12 @@ describe("pageHtmlForCapture", () => {
     const html = await pageHtmlForCapture();
     expect(html).not.toContain("sroka-reddit-json");
   });
+
+  it("returns nothing on a PDF tab, so the save sends only the URL", async () => {
+    at("https://example.edu/paper.pdf");
+    vi.spyOn(document, "contentType", "get").mockReturnValue("application/pdf");
+    document.body.innerHTML = '<embed type="application/pdf">';
+    expect(await pageHtmlForCapture()).toBe("");
+    vi.restoreAllMocks();
+  });
 });

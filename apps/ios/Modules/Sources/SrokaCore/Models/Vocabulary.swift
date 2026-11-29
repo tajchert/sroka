@@ -46,6 +46,7 @@ public enum Vocabulary {
         "too_large": Reason.tooLarge,
         "render_too_large": Reason.tooLarge,
         "pdf_too_large": Reason.tooLarge,
+        "storage_full": Reason.tooLarge,
         "not_html": Reason.notArticle,
         "own_site": Reason.ownSite,
     ]

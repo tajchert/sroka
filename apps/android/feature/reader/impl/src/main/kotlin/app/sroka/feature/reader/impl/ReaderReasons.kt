@@ -16,7 +16,7 @@ fun failureReason(parseError: String?): FailureReason? {
         code == "http_404" || code == "http_410" -> FailureReason.GONE
         code.startsWith("http_") || code == "timeout" || code == "network" ||
             code == "too_many_redirects" || code == "bad_redirect" -> FailureReason.NO_RESPONSE
-        code == "too_large" || code == "render_too_large" || code == "pdf_too_large" -> FailureReason.TOO_LARGE
+        code == "too_large" || code == "render_too_large" || code == "pdf_too_large" || code == "storage_full" -> FailureReason.TOO_LARGE
         code == "not_html" -> FailureReason.NOT_ARTICLE
         code == "own_site" -> FailureReason.OWN_SITE
         else -> null

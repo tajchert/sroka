@@ -23,8 +23,11 @@ export function isSavableUrl(url: string | undefined): url is string {
  * On a Reddit thread it also embeds the thread's JSON (`<script type="application/json" id="sroka-reddit-json">`,
  * fetched here: same origin, the user's session) pruned to what the extractor reads: the rendered page lazy-loads
  * comments, the JSON has the whole tree. Any failure just leaves it out.
+ * A PDF tab (Chrome's viewer) returns "": nothing to capture, so the save sends the URL and the parser downloads the
+ * PDF (decisions D18).
  */
 export async function pageHtmlForCapture(): Promise<string> {
+  if (document.contentType === "application/pdf") return "";
   let redditJson: string | null = null;
   if (/(^|\.)reddit\.com$/i.test(location.hostname) && /^\/(r|u|user)\/[^/]+\/comments\//.test(location.pathname)) {
     const KEEP = new Set([

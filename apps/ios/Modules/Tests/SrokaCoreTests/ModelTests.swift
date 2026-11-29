@@ -13,6 +13,7 @@ struct VocabularyTests {
         #expect(Vocabulary.failureReason("http_503") == "The site didn't respond.")
         #expect(Vocabulary.failureReason("not_html") == "It isn't an article.")
         #expect(Vocabulary.failureReason("own_site") == "It's a Sroka page.")
+        #expect(Vocabulary.failureReason("storage_full") == "The page is too large.")
     }
 
     @Test func `Failure reasons are nil for missing or unknown codes`() {

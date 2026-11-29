@@ -40,7 +40,8 @@ public enum UrlNormalizer {
             if !stripped.isEmpty, let reparsed = parseHost(Array(stripped.utf8)) { parsed.host = reparsed }
         }
         var kept: [(index: Int, name: String, value: String)] = []
-        for (index, pair) in parseQuery(parsed.query ?? "").enumerated() where !isTrackingParam(pair.name, host: parsed.host) {
+        for (index, pair) in parseQuery(parsed.query ?? "").enumerated()
+        where !isTrackingParam(pair.name, host: parsed.host) {
             kept.append((index, pair.name, pair.value))
         }
         kept.sort { lhs, rhs in

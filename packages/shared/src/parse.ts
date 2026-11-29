@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LIMITS } from "./limits.ts";
 import { ParseStatus } from "./model.ts";
 
 /** Bump when extraction output changes meaningfully (invalidates the shared D1 content cache). */
@@ -57,8 +58,23 @@ export const ParseResultSchema = z
     /** Short machine-ish reason for failed/partial, e.g. "http_404", "timeout", "not_html", "extract_failed". */
     error: z.string().optional(),
     parserVersion: z.number().int().positive(),
+    /**
+     * `"pdf"`: the fetched URL served a PDF (decisions D18). The parser stored it as `document.pdf` in the private dir
+     * `contentId`; markParsed turns an `article` item into a `pdf` item (`fileName`, `fileSize`). Absent otherwise.
+     */
+    kind: z.literal("pdf").optional(),
+    /** With `kind:"pdf"`: display file name (cleaned like the upload `name`, api.md §5.8). */
+    fileName: z.string().min(1).max(LIMITS.maxFileNameLength).optional(),
+    /** With `kind:"pdf"`: size of the stored `document.pdf` in bytes. */
+    fileSize: z.number().int().nonnegative().optional(),
   })
   .superRefine((r, ctx) => {
+    if (r.kind === "pdf" && (r.status === "failed" || !r.contentPrivate || r.fileName === undefined || r.fileSize === undefined)) {
+      ctx.addIssue({ code: "custom", path: ["kind"], message: "a pdf result must be ok/partial, private, with fileName and fileSize" });
+    }
+    if (r.kind === undefined && (r.fileName !== undefined || r.fileSize !== undefined)) {
+      ctx.addIssue({ code: "custom", path: ["fileName"], message: "fileName/fileSize only with kind pdf" });
+    }
     if (r.status === "failed" ? r.contentId !== undefined : r.contentId === undefined) {
       ctx.addIssue({
         code: "custom",
@@ -83,6 +99,29 @@ export const PackageManifest = z.object({
   files: z.array(z.object({ path: z.string(), sha256: z.string(), bytes: z.number().int() })),
 });
 export type PackageManifest = z.infer<typeof PackageManifest>;
+
+/**
+ * Display file name of a PDF (upload `name`, api.md §5.8; Content-Disposition / URL of a fetched PDF, D18): control and
+ * format (bidi, zero-width) characters removed, `/ \\ :` replaced by `_`, trimmed, truncated to maxFileNameLength keeping
+ * a trailing ".pdf" and never splitting a surrogate pair. Empty → "document.pdf".
+ */
+export function cleanFileName(raw: string): string {
+  let name = raw
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .replace(/\p{Cf}/gu, "")
+    .replace(/[/\\:]/g, "_")
+    .trim();
+  const max = LIMITS.maxFileNameLength;
+  if (name.length > max) {
+    const ext = /\.pdf$/i.test(name) ? name.slice(-4) : "";
+    let cut = max - ext.length;
+    const last = name.charCodeAt(cut - 1);
+    if (last >= 0xd800 && last <= 0xdbff) cut--; // would leave a lone high surrogate
+    name = name.slice(0, cut) + ext;
+  }
+  return name === "" ? "document.pdf" : name;
+}
 
 /** R2 key helpers (design §7.3 / decisions D6–D7). */
 /** File name of an uploaded PDF's original inside its (private) content dir. */

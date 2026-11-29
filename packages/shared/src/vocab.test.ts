@@ -33,6 +33,7 @@ describe("failureReason", () => {
     ["too_large", "The page is too large."],
     ["render_too_large", "The page is too large."],
     ["pdf_too_large", "The page is too large."],
+    ["storage_full", "The page is too large."],
     ["not_html", "It isn't an article."],
     ["own_site", "It's a Sroka page."],
   ])("%s → %s", (code, reason) => {

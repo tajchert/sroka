@@ -11,6 +11,7 @@ import {
   TagNames,
   UpdateItemRequest,
   buildContentUrls,
+  cleanFileName,
   contentScope,
   log,
   r2Keys,
@@ -161,27 +162,8 @@ function pdfGuard(maxBytes: number, declared: number, state: { abort: UploadAbor
 
 const hex = (buf: ArrayBuffer): string => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-/**
- * Display file name: control/format (bidi, zero-width) characters removed, `/ \\ :` replaced by `_`, trimmed, truncated
- * to maxFileNameLength keeping a trailing ".pdf" and never splitting a surrogate pair. Empty → "document.pdf".
- */
-export function cleanFileName(raw: string): string {
-  let name = raw
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f]/g, "")
-    .replace(/\p{Cf}/gu, "")
-    .replace(/[/\\:]/g, "_")
-    .trim();
-  const max = LIMITS.maxFileNameLength;
-  if (name.length > max) {
-    const ext = /\.pdf$/i.test(name) ? name.slice(-4) : "";
-    let cut = max - ext.length;
-    const last = name.charCodeAt(cut - 1);
-    if (last >= 0xd800 && last <= 0xdbff) cut--; // would leave a lone high surrogate
-    name = name.slice(0, cut) + ext;
-  }
-  return name === "" ? "document.pdf" : name;
-}
+/** Display file name (now shared with the parser's fetched-PDF path, decisions D18). */
+export { cleanFileName };
 
 itemsRoutes.post("/pdf", async (c) => {
   const lenHeader = c.req.header("content-length");

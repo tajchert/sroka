@@ -257,7 +257,8 @@ describe("parser queue consumer", () => {
   it("marks permanent failures (404, non-html, extraction empty, blocked) as failed and acks", async () => {
     const cases: Array<[string, () => Response, string]> = [
       ["https://example.com/404", () => new Response("x", { status: 404 }), "http_404"],
-      ["https://example.com/pdf", () => new Response("%PDF", { headers: { "content-type": "application/pdf" } }), "not_html"],
+      // (a PDF is no longer not_html: it becomes a PDF item, D18 / pdf-link.test.ts)
+      ["https://example.com/zip", () => new Response("PK", { headers: { "content-type": "application/zip" } }), "not_html"],
       ["https://example.com/empty", () => html("<html><body></body></html>"), "extract_failed"],
       ["http://10.0.0.1/admin", () => html(), "blocked_url"],
       ["http://localhost:8787/app", () => html(), "own_site"],

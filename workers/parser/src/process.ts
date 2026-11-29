@@ -15,6 +15,7 @@ import {
   type ExtractOptions,
   type ImageTransform,
   type SafeFetchOptions,
+  type SafeFetchResult,
   safeFetch,
   hnItemId,
   extractLinkedInPost,
@@ -25,15 +26,17 @@ import {
   linkedinDestination,
   tweetRef,
 } from "@sroka/extractor";
-import { displayDomain, hashId, PAYWALL_MAX_TEASER_CHARS, log, normalizeUrl, PARSER_VERSION, r2Keys, urlHash, uuidv7, type ParseJob, type ParseResult } from "@sroka/shared";
+import { displayDomain, hashId, LIMITS, PAYWALL_MAX_TEASER_CHARS, log, normalizeUrl, PARSER_VERSION, r2Keys, urlHash, uuidv7, type ParseJob, type ParseResult } from "@sroka/shared";
 import type { ParserEnv } from "./env.ts";
 import { deletePrefix } from "./gc.ts";
-import { processPdfJob } from "./pdf.ts";
+import { processFetchedPdf, processPdfJob } from "./pdf.ts";
 import { hasWallMarker, renderEnabled, renderPage, setWallMarker, takeRenderBudget } from "./render.ts";
 import { loadSiteRule, stripParams } from "./site-rules.ts";
 
 export const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_RAW_BYTES = 12 * 1024 * 1024;
+/** A fetched PDF (D18): the upload cap (api.md §5.8, too_large above), and more time than a page. */
+export const PDF_FETCH = { maxBytes: LIMITS.maxPdfBytes, timeoutMs: 60_000 } as const;
 
 /** Thrown for failures worth retrying (R2/D1/network hiccups). */
 export class TransientError extends Error {}
@@ -307,6 +310,10 @@ export async function processJob(
   }
 
   const fetchOptions: SafeFetchOptions = { fetch: deps.fetch, ownHosts: ownHosts(env) };
+  // Page fetches (not images or site APIs) also accept a PDF, which turns the item into a PDF item (decisions D18).
+  const pageFetch = (url: string) =>
+    safeFetch(url, { ...fetchOptions, pdf: PDF_FETCH, ...(rule?.userAgent === "browser" ? { userAgent: BROWSER_UA } : {}) });
+  const fetchedPdf = (res: SafeFetchResult) => processFetchedPdf(env, job, res, deps.newId, stillWanted, stats);
   let pageUrl = isPrivate ? job.url : stripParams(job.url, rule?.stripParams);
 
   // 0. X / Twitter posts and Hacker News items: the JSON APIs beat both the page and a capture of it (captures too:
@@ -347,7 +354,8 @@ export async function processJob(
       // Captured HTML is stored as UTF-8 (JSON string); ignore the page's original <meta charset>.
       html = decodeHtml(raw, "text/html; charset=utf-8");
     } else {
-      const res = await safeFetch(pageUrl, { ...fetchOptions, ...(rule?.userAgent === "browser" ? { userAgent: BROWSER_UA } : {}) });
+      const res = await pageFetch(pageUrl);
+      if (res.kind === "pdf") return await fetchedPdf(res);
       stats.httpStatus = res.status;
       const pageHtml = decodeHtml(res.bytes, res.contentType);
       html = pageHtml;
@@ -367,7 +375,8 @@ export async function processJob(
         stats.destDomain = displayDomain(dest) || hostOf(dest);
         html = null;
         baseUrl = dest;
-        const target = await safeFetch(pageUrl, { ...fetchOptions, ...(rule?.userAgent === "browser" ? { userAgent: BROWSER_UA } : {}) });
+        const target = await pageFetch(pageUrl);
+        if (target.kind === "pdf") return await fetchedPdf(target);
         stats.httpStatus = target.status;
         html = decodeHtml(target.bytes, target.contentType);
         baseUrl = target.url;
@@ -410,10 +419,9 @@ export async function processJob(
   // fetch and keep whichever text is longer. The result stays private either way (no render, no shared cache).
   if (isPrivate && !apiArticle && (!chosen || chosen.text.length < minChars)) {
     try {
-      const res = await safeFetch(stripParams(job.url, rule?.stripParams), {
-        ...fetchOptions,
-        ...(rule?.userAgent === "browser" ? { userAgent: BROWSER_UA } : {}),
-      });
+      const res = await pageFetch(stripParams(job.url, rule?.stripParams));
+      // A capture of a PDF (e.g. Chrome's PDF viewer) has no text: the fetched file wins (D18).
+      if (res.kind === "pdf") return await fetchedPdf(res);
       const fhtml = decodeHtml(res.bytes, res.contentType);
       const fex = detectBotWall(fhtml) === "challenge" ? null : safeExtract(fhtml, res.url, extractOptions, job.itemId);
       if (!fex) {

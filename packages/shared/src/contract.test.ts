@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CreateItemRequest, PushTokenRequest, toApiError } from "./api.ts";
 import { pairWins } from "./lww.ts";
 import { tagKey } from "./model.ts";
-import { ParseJobSchema, ParseResultSchema } from "./parse.ts";
+import { cleanFileName, ParseJobSchema, ParseResultSchema } from "./parse.ts";
 
 const CID = "0192f3c4-1111-7222-8333-444455556666";
 const meta = { title: null, excerpt: null, siteName: null, author: null, lang: null, wordCount: null, readingMinutes: null, parserVersion: 1 };
@@ -30,6 +30,20 @@ describe("ParseResult invariants", () => {
     expect(ParseResultSchema.safeParse({ ...meta, status: "partial", parseGen: 1, contentPrivate: false }).success).toBe(false);
     expect(ParseResultSchema.safeParse({ ...meta, status: "failed", parseGen: 1, contentId: CID, contentPrivate: false }).success).toBe(false);
     expect(ParseResultSchema.safeParse({ ...meta, status: "failed", parseGen: 1, contentPrivate: false, error: "http_404" }).success).toBe(true);
+  });
+  it("kind pdf (D18): ok/partial, private, with fileName + fileSize; file fields only with it", () => {
+    const pdf = { ...meta, status: "ok", parseGen: 1, contentId: CID, contentPrivate: true, kind: "pdf", fileName: "a.pdf", fileSize: 10 };
+    expect(ParseResultSchema.safeParse(pdf).success).toBe(true);
+    expect(ParseResultSchema.safeParse({ ...pdf, contentPrivate: false }).success).toBe(false);
+    expect(ParseResultSchema.safeParse({ ...pdf, fileSize: undefined }).success).toBe(false);
+    expect(ParseResultSchema.safeParse({ ...pdf, fileName: "" }).success).toBe(false);
+    expect(ParseResultSchema.safeParse({ ...pdf, status: "failed", contentId: undefined }).success).toBe(false);
+    expect(ParseResultSchema.safeParse({ ...pdf, kind: undefined }).success).toBe(false);
+    expect(ParseResultSchema.safeParse({ ...pdf, kind: "article" }).success).toBe(false);
+  });
+  it("cleanFileName (shared by the upload route and fetched PDFs)", () => {
+    expect(cleanFileName("a/b\\c:d.pdf")).toBe("a_b_c_d.pdf");
+    expect(cleanFileName(" ​ ")).toBe("document.pdf");
   });
   it("job carries parseGen", () => {
     const job = { userId: "u1", itemId: CID, url: "https://a.b/" };

@@ -818,7 +818,20 @@ export class LibraryStore {
     const row = this.itemRow(itemId);
     if (!row || row.deleted_at !== null || row.parse_gen !== result.parseGen || row.parse_status !== "pending") return { ok: false };
     if (row.kind === "pdf") return this.markParsedPdf(row, result);
-    this.withCtx((ctx) => {
+    const toPdf = result.kind === "pdf";
+    const accepted = this.withCtx((ctx): boolean => {
+      // The URL served a PDF (decisions D18): the item becomes a pdf item, within the PDF quota (same sum as addPdf).
+      // Over quota the item ends `failed` / `storage_full` and the result is refused, so the parser deletes its dir.
+      if (toPdf) {
+        const used = Number(
+          this.first<{ n: number }>("SELECT COALESCE(SUM(file_size), 0) AS n FROM items WHERE kind = 'pdf' AND deleted_at IS NULL")!.n,
+        );
+        if (used + result.fileSize! > LIMITS.maxPdfStorageBytes) {
+          this.exec("UPDATE items SET parse_status = 'failed', parse_error = 'storage_full' WHERE id = ?", row.id);
+          ctx.touchItem(row.id);
+          return false;
+        }
+      }
       // The previous private content of this item is superseded (a new private dir, or now public content).
       // A failed result keeps the old content attached (api.md §9), so nothing is cleaned up for it.
       if (result.status !== "failed" && row.content_private === 1 && row.content_id && row.content_id !== result.contentId) {
@@ -848,10 +861,13 @@ export class LibraryStore {
           result.error ?? null,
           row.id,
         );
+        // Like addPdf: the private content dir holds document.pdf; lead_image_key is already NULL (no render for PDFs).
+        if (toPdf) this.exec("UPDATE items SET kind = 'pdf', file_name = ?, file_size = ? WHERE id = ?", result.fileName!, result.fileSize!, row.id);
       }
       ctx.touchItem(row.id);
-    });
-    return { ok: true };
+      return true;
+    }).value;
+    return { ok: accepted };
   }
 
   /**

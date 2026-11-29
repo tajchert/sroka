@@ -50,6 +50,8 @@ const EXACT: Record<string, string> = {
   too_large: REASONS.tooLarge,
   render_too_large: REASONS.tooLarge,
   pdf_too_large: REASONS.tooLarge,
+  // A linked PDF that does not fit the 2 GiB PDF quota (decisions D18).
+  storage_full: REASONS.tooLarge,
   not_html: REASONS.notArticle,
   own_site: REASONS.ownSite,
 };

@@ -112,6 +112,44 @@ describe("safeFetch", () => {
     const r = await safeFetch("https://a.com/x.pdf", { fetch: f, allow: ["pdf"] });
     expect(r.kind).toBe("pdf");
   });
+  describe("pdf option (D18)", () => {
+    const pdfBytes = (n: number) => {
+      const b = new Uint8Array(n).fill(0x20);
+      b.set(new TextEncoder().encode("%PDF-1.7\n"), 3);
+      return b;
+    };
+    const pdf = { maxBytes: 4000 };
+    it("accepts application/pdf with its own cap and reports Content-Disposition", async () => {
+      const f = (async () =>
+        new Response(pdfBytes(3000), {
+          headers: { "content-type": "application/pdf", "content-length": "3000", "content-disposition": 'attachment; filename="a.pdf"' },
+        })) as never;
+      const r = await safeFetch("https://a.com/x", { fetch: f, maxBytes: 1000, pdf });
+      expect(r.kind).toBe("pdf");
+      expect(r.bytes.byteLength).toBe(3000);
+      expect(r.contentDisposition).toBe('attachment; filename="a.pdf"');
+      await expect(safeFetch("https://a.com/x", { fetch: (async () => new Response(pdfBytes(5000), { headers: { "content-type": "application/pdf" } })) as never, pdf })).rejects.toMatchObject({ code: "too_large" });
+    });
+    it("sniffs octet-stream and untyped bodies for %PDF-", async () => {
+      const oct = (async () => new Response(pdfBytes(2500), { headers: { "content-type": "application/octet-stream" } })) as never;
+      expect((await safeFetch("https://a.com/x", { fetch: oct, maxBytes: 1000, pdf })).kind).toBe("pdf");
+      await expect(safeFetch("https://a.com/x", { fetch: oct })).rejects.toMatchObject({ code: "not_html" });
+      const untyped = (async () => new Response(new Blob([pdfBytes(20)]))) as never;
+      const r = await safeFetch("https://a.com/x", { fetch: untyped, pdf });
+      expect(r.kind).toBe("pdf");
+      expect(r.bytes.byteLength).toBe(20);
+    });
+    it("non-PDF octet-stream stays not_html; untyped html keeps the html cap", async () => {
+      const bin = (async () => new Response(new Uint8Array(3000), { headers: { "content-type": "application/octet-stream" } })) as never;
+      await expect(safeFetch("https://a.com/x", { fetch: bin, pdf })).rejects.toMatchObject({ code: "not_html" });
+      const html = new TextEncoder().encode("<p>" + "x".repeat(1500) + "</p>");
+      const untyped = (async () => new Response(new Blob([html]))) as never;
+      await expect(safeFetch("https://a.com/x", { fetch: untyped, maxBytes: 1000, pdf })).rejects.toMatchObject({ code: "too_large" });
+      const r = await safeFetch("https://a.com/x", { fetch: untyped, maxBytes: 2000, pdf });
+      expect(r.kind).toBe("html");
+      expect(r.bytes.byteLength).toBe(html.byteLength);
+    });
+  });
   it("classifies http errors", async () => {
     const mk = (s: number) => safeFetch("https://a.com/", { fetch: (async () => new Response("x", { status: s })) as never });
     await expect(mk(404)).rejects.toMatchObject({ code: "http_404", transient: false });

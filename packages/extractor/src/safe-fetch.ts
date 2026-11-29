@@ -24,6 +24,12 @@ export interface SafeFetchOptions {
   allow?: readonly FetchKind[];
   userAgent?: string;
   accept?: string;
+  /**
+   * Also accept PDFs (decisions D18): `application/pdf`, or `application/octet-stream` / no content type when the first
+   * 1024 bytes contain `%PDF-` (`kind: "pdf"`). A PDF body is capped at `pdf.maxBytes` instead of `maxBytes`, and the
+   * overall timeout restarts at `pdf.timeoutMs` (default `timeoutMs`) once the response is known to be a PDF.
+   */
+  pdf?: { maxBytes: number; timeoutMs?: number };
 }
 
 export interface SafeFetchResult {
@@ -34,6 +40,20 @@ export interface SafeFetchResult {
   kind: FetchKind;
   bytes: Uint8Array;
   redirects: number;
+  /** `Content-Disposition` response header, when present (file name of a downloaded PDF). */
+  contentDisposition?: string;
+}
+
+/** Bytes sniffed for the `%PDF-` marker (same window as the upload route, api.md §5.8). */
+export const PDF_SNIFF_BYTES = 1024;
+
+/** True when `%PDF-` occurs within the first 1024 bytes. */
+export function hasPdfMagic(bytes: Uint8Array): boolean {
+  const n = Math.min(bytes.byteLength, PDF_SNIFF_BYTES);
+  for (let i = 0; i + 5 <= n; i++) {
+    if (bytes[i] === 0x25 && bytes[i + 1] === 0x50 && bytes[i + 2] === 0x44 && bytes[i + 3] === 0x46 && bytes[i + 4] === 0x2d) return true;
+  }
+  return false;
 }
 
 export const DEFAULT_UA = "Mozilla/5.0 (compatible; SrokaBot/1.0; +https://sroka.app/bot)";
@@ -49,16 +69,56 @@ export function kindOf(contentType: string): FetchKind {
   return "other";
 }
 
-async function readCapped(res: Response, maxBytes: number, signal: AbortSignal): Promise<Uint8Array> {
+function concat(chunks: readonly Uint8Array[], total: number): Uint8Array {
+  if (chunks.length === 1 && chunks[0]!.byteLength === total) return chunks[0]!;
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Streams the body with a size cap. `decide` (content sniffing) is called once with the first PDF_SNIFF_BYTES bytes
+ * (or the whole body when shorter) and returns the cap for the rest; it may throw a FetchError to refuse the body.
+ * A declared Content-Length within the cap is read into one preallocated buffer (no second copy of a large body).
+ */
+function isOctetStream(contentType: string): boolean {
+  const t = contentType.split(";")[0]!.trim().toLowerCase();
+  return t === "application/octet-stream" || t === "binary/octet-stream";
+}
+
+async function readCapped(res: Response, maxBytes: number, signal: AbortSignal, decide?: (head: Uint8Array) => number): Promise<Uint8Array> {
   const declared = Number(res.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > maxBytes) {
+  const hasDeclared = res.headers.has("content-length") && Number.isFinite(declared) && declared >= 0;
+  if (hasDeclared && declared > maxBytes) {
     await res.body?.cancel().catch(() => {});
     throw new FetchError("too_large");
   }
-  if (!res.body) return new Uint8Array(0);
+  if (!res.body) {
+    if (decide) decide(new Uint8Array(0));
+    return new Uint8Array(0);
+  }
   const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
+  // While sniffing, the final cap is unknown: chunks first, the buffer is allocated once `decide` has answered.
+  let buf: Uint8Array | null = !decide && hasDeclared && declared > 0 ? new Uint8Array(declared) : null;
+  let chunks: Uint8Array[] = [];
   let total = 0;
+  const runDecide = (): void => {
+    const d = decide!;
+    decide = undefined;
+    const all = concat(chunks, total);
+    maxBytes = d(all.subarray(0, PDF_SNIFF_BYTES));
+    if ((hasDeclared && declared > maxBytes) || total > maxBytes) throw new FetchError("too_large");
+    chunks = [all];
+    if (hasDeclared && declared >= total && declared > 0) {
+      buf = new Uint8Array(declared);
+      buf.set(all);
+      chunks = [];
+    }
+  };
   const aborted = new Promise<never>((_, rej) => {
     if (signal.aborted) rej(new FetchError("timeout", true));
     signal.addEventListener("abort", () => rej(new FetchError("timeout", true)), { once: true });
@@ -68,27 +128,30 @@ async function readCapped(res: Response, maxBytes: number, signal: AbortSignal):
     for (;;) {
       const { done, value } = await Promise.race([reader.read(), aborted]);
       if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
-        throw new FetchError("too_large");
+      if (total + value.byteLength > maxBytes) throw new FetchError("too_large");
+      if (buf && total + value.byteLength <= buf.byteLength) {
+        buf.set(value, total);
+      } else {
+        // Longer than declared: fall back to chunks.
+        if (buf) {
+          chunks = [buf.subarray(0, total)];
+          buf = null;
+        }
+        chunks.push(value);
       }
-      chunks.push(value);
+      total += value.byteLength;
+      if (decide && total >= PDF_SNIFF_BYTES) runDecide();
     }
+    if (decide) runDecide();
   } catch (e) {
     if (e instanceof FetchError) {
-      if (e.code === "timeout") await reader.cancel().catch(() => {});
+      await reader.cancel().catch(() => {});
       throw e;
     }
     throw new FetchError(signal.aborted ? "timeout" : "network", true);
   }
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const c of chunks) {
-    out.set(c, off);
-    off += c.byteLength;
-  }
-  return out;
+  if (buf) return total === buf.byteLength ? buf : buf.subarray(0, total);
+  return concat(chunks, total);
 }
 
 function blocked(e: unknown): never {
@@ -110,10 +173,17 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions = {}): Pr
     allow = ["html"],
     userAgent = DEFAULT_UA,
     accept = "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
+    pdf,
   } = opts;
 
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  /** The response is a PDF: its own cap, and the timeout restarts (a large file needs longer than a page). */
+  const asPdf = (): number => {
+    clearTimeout(timer);
+    timer = setTimeout(() => ctrl.abort(), pdf!.timeoutMs ?? timeoutMs);
+    return pdf!.maxBytes;
+  };
   try {
     let current: URL;
     try {
@@ -153,13 +223,29 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions = {}): Pr
       }
       const contentType = res.headers.get("content-type") ?? "";
       // Missing content-type on a 2xx: treat as html and let extraction decide.
-      const kind = contentType === "" ? "html" : kindOf(contentType);
-      if (!allow.includes(kind)) {
+      let kind = contentType === "" ? "html" : kindOf(contentType);
+      const disposition = res.headers.get("content-disposition");
+      const extra = disposition ? { contentDisposition: disposition } : {};
+      if (pdf && kind === "pdf") {
+        const bytes = await readCapped(res, asPdf(), ctrl.signal);
+        return { url: current.href, status: res.status, contentType, kind, bytes, redirects: hop, ...extra };
+      }
+      // A PDF served without a type or as a generic binary: the magic bytes decide (decisions D18).
+      const sniff = !!pdf && (contentType === "" || isOctetStream(contentType));
+      if (!sniff && !allow.includes(kind)) {
         await res.body?.cancel().catch(() => {});
         throw new FetchError("not_html");
       }
-      const bytes = await readCapped(res, maxBytes, ctrl.signal);
-      return { url: current.href, status: res.status, contentType, kind, bytes, redirects: hop };
+      const decide = (head: Uint8Array): number => {
+        if (hasPdfMagic(head)) {
+          kind = "pdf";
+          return asPdf();
+        }
+        if (!allow.includes(kind)) throw new FetchError("not_html");
+        return maxBytes;
+      };
+      const bytes = await readCapped(res, sniff ? Math.max(maxBytes, pdf!.maxBytes) : maxBytes, ctrl.signal, sniff ? decide : undefined);
+      return { url: current.href, status: res.status, contentType, kind, bytes, redirects: hop, ...extra };
     }
   } finally {
     clearTimeout(timer);

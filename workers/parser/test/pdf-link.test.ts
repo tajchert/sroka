@@ -4,7 +4,8 @@ import { ParseResultSchema, PDF_FILE, r2Keys, type ParseJob, type ParseResult } 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import type { ParserEnv } from "../src/env.ts";
-import { fetchedPdfFileName } from "../src/pdf.ts";
+import { fetchedPdfFileName, PDF_MAX_BYTES } from "../src/pdf.ts";
+import { PDF_FETCH } from "../src/process.ts";
 import { migrateD1 } from "./d1.ts";
 import { buildPdf } from "./pdf-fixture.ts";
 
@@ -15,11 +16,12 @@ const job = (over: Partial<ParseJob> = {}): ParseJob => ({ userId: "u1", itemId:
 
 let marked: ParseResult[];
 let markOk: boolean;
+let markError: "storage_full" | undefined;
 const env = (): ParserEnv => ({
   ...base,
   LIBRARY: {
     getByName: () => ({
-      markParsed: async (_id: string, r: ParseResult) => (marked.push(r), { ok: markOk }),
+      markParsed: async (_id: string, r: ParseResult) => (marked.push(r), markError ? { ok: markOk, error: markError } : { ok: markOk }),
       parseWanted: async () => true,
       reemitContentRefs: async () => ({ refs: 0, pending: 0 }),
     }),
@@ -41,6 +43,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   marked = [];
   markOk = true;
+  markError = undefined;
   await base.DB.exec("DELETE FROM content");
   await base.DB.exec("DELETE FROM parse_attempts");
   const l = await base.CONTENT.list({ prefix: "private/" });
@@ -88,12 +91,42 @@ describe("fetched PDF links (D18)", () => {
     expect(marked[0]).toMatchObject({ status: "ok", kind: "pdf", fileName: "report.pdf", title: "report", wordCount: 3 });
   });
 
-  it("over 50 MiB: failed too_large, nothing stored", async () => {
-    stub(() => new Response("%PDF-1.4", { headers: { "content-type": "application/pdf", "content-length": String(51 * 1024 * 1024) } }));
+  it("over 20 MiB (the extraction cap): failed too_large, nothing stored", async () => {
+    expect(PDF_FETCH.maxBytes).toBe(PDF_MAX_BYTES);
+    stub(() => new Response("%PDF-1.4", { headers: { "content-type": "application/pdf", "content-length": String(PDF_MAX_BYTES + 1) } }));
     await run(msg(job()));
     expect(marked[0]).toMatchObject({ status: "failed", error: "too_large" });
     expect(marked[0]!.kind).toBeUndefined();
     expect(await privateKeys()).toEqual([]);
+  });
+
+  it("an HTML page mislabelled application/pdf is parsed as an article", async () => {
+    const page = `<html><head><title>Real page</title></head><body><article><h1>Real page</h1><p>${body.repeat(30)}</p></article></body></html>`;
+    stub(() => new Response(page, { headers: { "content-type": "application/pdf" } }));
+    await run(msg(job()));
+    expect(marked[0]).toMatchObject({ status: "ok" });
+    expect(marked[0]!.kind).toBeUndefined();
+    expect(marked[0]!.contentPrivate).toBe(false);
+  });
+
+  it("over the PDF quota: the attempt is reported as failed storage_full, and the dir is deleted", async () => {
+    markOk = false;
+    markError = "storage_full";
+    stub(() => new Response(buildPdf({ pages: ["hello world"] }), { headers: { "content-type": "application/pdf" } }));
+    await run(msg(job()));
+    expect(marked[0]).toMatchObject({ status: "ok", kind: "pdf" });
+    expect(await attempts()).toEqual([expect.objectContaining({ method: "pdf", status: "failed", error_code: "storage_full" })]);
+    expect(await privateKeys()).toEqual([]);
+  });
+
+  it("a capture with no text whose fetched PDF is over the cap: failed too_large", async () => {
+    const rawKey = r2Keys.raw("u1", ITEM);
+    const gz = await new Response(new Blob(["<html><body></body></html>"]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+    await base.CONTENT.put(rawKey, gz);
+    stub(() => new Response("%PDF-1.4", { headers: { "content-type": "application/pdf", "content-length": String(PDF_MAX_BYTES + 1) } }));
+    await run(msg(job({ rawKey })));
+    expect(marked[0]).toMatchObject({ status: "failed", error: "too_large" });
+    await base.CONTENT.delete(rawKey);
   });
 
   it("extraction failure still converts: ok + pdf_extract_failed, original stored", async () => {

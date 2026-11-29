@@ -61,8 +61,15 @@ async function handleMessage(msg: Message<ParseJob>, env: ParserEnv, deps: Deps)
       result = job.pdf ? pdfExtractFailedResult(job) : failedResult(job, code);
       stats.errorDetail ??= (e instanceof Error ? e.message : String(e)).slice(0, 300);
     }
-    await reportParse(env, { job, result, stats, durationMs: Date.now() - t0, attempt: msg.attempts });
+    // A fetched PDF (D18) can still be refused over the PDF quota: it is reported after the answer, as what the item
+    // ended as. Everything else is reported first, so an attempt is recorded even when markParsed fails.
+    const toPdf = result.kind === "pdf";
+    if (!toPdf) await reportParse(env, { job, result, stats, durationMs: Date.now() - t0, attempt: msg.attempts });
     const ack = await lib.markParsed(job.itemId, result);
+    if (toPdf) {
+      const reported = ack?.error === "storage_full" ? failedResult(job, "storage_full") : result;
+      await reportParse(env, { job, result: reported, stats, durationMs: Date.now() - t0, attempt: msg.attempts });
+    }
     if (!ack?.ok && result.contentPrivate && result.contentId && !job.pdf) {
       // Rejected (stale, duplicate, item deleted, account wiped): this private dir is referenced by nothing.
       // PDF jobs never delete anything here: every job of the item writes the same text.txt key in the same dir

@@ -87,7 +87,7 @@ describe("article → pdf conversion (D18)", () => {
     expect(up.ok).toBe(true);
     const id = uuidv7();
     await lib.applyOps("d", [add(id, URL_, T0)]);
-    expect(await lib.markParsed(id, pdfResult(uuidv7(), { fileSize: 1001 }))).toEqual({ ok: false });
+    expect(await lib.markParsed(id, pdfResult(uuidv7(), { fileSize: 1001 }))).toEqual({ ok: false, error: "storage_full" });
     expect(await lib.getItem(id)).toMatchObject({ kind: "article", contentId: null, fileName: null, parseStatus: "failed", parseError: "storage_full" });
     // exactly at the limit is fine (same rule as the upload)
     await lib.applyOps("d", [{ opId: uuidv7(), type: "item.refresh", itemId: id, at: T0 + 1 }]);

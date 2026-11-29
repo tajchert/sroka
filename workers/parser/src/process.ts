@@ -26,7 +26,7 @@ import {
   linkedinDestination,
   tweetRef,
 } from "@sroka/extractor";
-import { displayDomain, hashId, LIMITS, PAYWALL_MAX_TEASER_CHARS, log, normalizeUrl, PARSER_VERSION, r2Keys, urlHash, uuidv7, type ParseJob, type ParseResult } from "@sroka/shared";
+import { displayDomain, hashId, PAYWALL_MAX_TEASER_CHARS, log, normalizeUrl, PARSER_VERSION, r2Keys, urlHash, uuidv7, type ParseJob, type ParseResult } from "@sroka/shared";
 import type { ParserEnv } from "./env.ts";
 import { deletePrefix } from "./gc.ts";
 import { processFetchedPdf, processPdfJob } from "./pdf.ts";
@@ -35,8 +35,12 @@ import { loadSiteRule, stripParams } from "./site-rules.ts";
 
 export const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_RAW_BYTES = 12 * 1024 * 1024;
-/** A fetched PDF (D18): the upload cap (api.md §5.8, too_large above), and more time than a page. */
-export const PDF_FETCH = { maxBytes: LIMITS.maxPdfBytes, timeoutMs: 60_000 } as const;
+/**
+ * A fetched PDF (D18): capped at the extraction cap (pdf.ts PDF_MAX_BYTES, 20 MiB; too_large above) so the isolate
+ * never holds more than one extractable file, and more time than a page. Literal, not imported: pdf.ts imports this
+ * module (a test checks they match).
+ */
+export const PDF_FETCH = { maxBytes: 20 * 1024 * 1024, timeoutMs: 60_000 } as const;
 
 /** Thrown for failures worth retrying (R2/D1/network hiccups). */
 export class TransientError extends Error {}
@@ -448,6 +452,8 @@ export async function processJob(
       if (!(e instanceof FetchError)) throw e;
       stats.fallbackOutcome = "failed";
       stats.errorDetail = `fetch_${e.code}`;
+      // The capture has no text and the page (e.g. a PDF) is over the cap: say so instead of extract_failed.
+      if (e.code === "too_large" && !chosen) return failedResult(job, "too_large");
     }
   }
   let trigger: string | null = null;

@@ -469,9 +469,10 @@ export class LibraryDO extends DurableObject<Env> {
 
   /**
    * Parser result. `{ok:false}` for unknown/deleted items, stale parseGen, a result already applied for this
-   * gen, or a destroyed library (the parser then deletes private content it wrote).
+   * gen, or a destroyed library (the parser then deletes private content it wrote); `{ok:false, error:"storage_full"}`
+   * for a fetched PDF over the quota (D18).
    */
-  async markParsed(itemId: string, result: ParseResult): Promise<{ ok: boolean }> {
+  async markParsed(itemId: string, result: ParseResult): Promise<{ ok: boolean; error?: "storage_full" }> {
     if (this.isDestroyed()) return { ok: false };
     this.ensureSchema();
     const p = ParseResultSchema.safeParse(result);

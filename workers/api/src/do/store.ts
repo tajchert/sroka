@@ -812,13 +812,15 @@ export class LibraryStore {
 
   /**
    * Parser result. Accepted once per parse generation, only while the item is pending for it: a duplicate
-   * delivery, or a DLQ `failed` after a committed success, is ignored (`ok:false`).
+   * delivery, or a DLQ `failed` after a committed success, is ignored (`ok:false`). A fetched PDF over the quota is
+   * refused with `error: "storage_full"` (the item ends failed with it; the parser reports that outcome).
    */
-  markParsed(itemId: string, result: ParseResult): { ok: boolean } {
+  markParsed(itemId: string, result: ParseResult): { ok: boolean; error?: "storage_full" } {
     const row = this.itemRow(itemId);
     if (!row || row.deleted_at !== null || row.parse_gen !== result.parseGen || row.parse_status !== "pending") return { ok: false };
     if (row.kind === "pdf") return this.markParsedPdf(row, result);
     const toPdf = result.kind === "pdf";
+    let storageFull = false;
     const accepted = this.withCtx((ctx): boolean => {
       // The URL served a PDF (decisions D18): the item becomes a pdf item, within the PDF quota (same sum as addPdf).
       // Over quota the item ends `failed` / `storage_full` and the result is refused, so the parser deletes its dir.
@@ -829,6 +831,7 @@ export class LibraryStore {
         if (used + result.fileSize! > LIMITS.maxPdfStorageBytes) {
           this.exec("UPDATE items SET parse_status = 'failed', parse_error = 'storage_full' WHERE id = ?", row.id);
           ctx.touchItem(row.id);
+          storageFull = true;
           return false;
         }
       }
@@ -867,7 +870,7 @@ export class LibraryStore {
       ctx.touchItem(row.id);
       return true;
     }).value;
-    return { ok: accepted };
+    return storageFull ? { ok: false, error: "storage_full" } : { ok: accepted };
   }
 
   /**

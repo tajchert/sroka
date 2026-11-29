@@ -241,27 +241,24 @@ export async function processFetchedPdf(
   stats.images = 0;
   const fileName = fetchedPdfFileName(res.contentDisposition, res.url);
   const fileSize = res.bytes.byteLength;
-  let a: Analysis;
-  if (fileSize > PDF_MAX_BYTES) {
-    stats.errorDetail = "pdf_too_large";
-    a = { fields: { error: "pdf_too_large" }, title: null };
-  } else {
-    // pdf.js may transfer (detach) the buffer it is given; document.pdf is written from the original bytes.
-    a = await analyze(res.bytes.slice(), job, stats);
-  }
+  // The fetch cap (process.ts PDF_FETCH) equals PDF_MAX_BYTES, so every fetched PDF is extracted.
   if (stillWanted && !(await stillWanted())) return null;
 
+  // Fresh contentId per attempt: nothing references this dir until markParsed accepts it.
   const contentId = newId();
   const dir = r2Keys.contentDir(contentId, job.userId);
+  // document.pdf is written BEFORE extraction: pdf.js may transfer (detach) the buffer it is given, and writing first
+  // avoids holding a second copy of the file for it (memory, D18).
   try {
     await env.CONTENT.put(dir + PDF_FILE, res.bytes, { httpMetadata: { contentType: "application/pdf" } });
   } catch (e) {
-    // Fresh contentId per attempt: nothing references this dir; the retry writes a new one.
     await deletePrefix(env.CONTENT, dir).catch((e2) =>
       log.warnException("private content cleanup failed", e2, { event: "private_cleanup_failed" }),
     );
     throw new TransientError(`r2 put: ${e instanceof Error ? e.message : String(e)}`);
   }
+  // A job superseded during extraction is refused by markParsed, and the queue handler then deletes this dir.
+  const a = await analyze(res.bytes, job, stats);
   if (a.textBytes) await writeText(env, dir, a.textBytes, job);
   return okResult(job, contentId, {
     ...a.fields,

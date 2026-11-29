@@ -25,8 +25,9 @@ export interface SafeFetchOptions {
   userAgent?: string;
   accept?: string;
   /**
-   * Also accept PDFs (decisions D18): `application/pdf`, or `application/octet-stream` / no content type when the first
-   * 1024 bytes contain `%PDF-` (`kind: "pdf"`). A PDF body is capped at `pdf.maxBytes` instead of `maxBytes`, and the
+   * Also accept PDFs (decisions D18): `application/pdf`, `application/octet-stream` or no content type, when the first
+   * 1024 bytes contain `%PDF-` (`kind: "pdf"`; an `application/pdf` body without it is HTML if it looks like HTML,
+   * else `not_html`). A PDF body is capped at `pdf.maxBytes` instead of `maxBytes`, and the
    * overall timeout restarts at `pdf.timeoutMs` (default `timeoutMs`) once the response is known to be a PDF.
    */
   pdf?: { maxBytes: number; timeoutMs?: number };
@@ -69,27 +70,26 @@ export function kindOf(contentType: string): FetchKind {
   return "other";
 }
 
-function concat(chunks: readonly Uint8Array[], total: number): Uint8Array {
-  if (chunks.length === 1 && chunks[0]!.byteLength === total) return chunks[0]!;
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const c of chunks) {
-    out.set(c, off);
-    off += c.byteLength;
-  }
-  return out;
-}
-
-/**
- * Streams the body with a size cap. `decide` (content sniffing) is called once with the first PDF_SNIFF_BYTES bytes
- * (or the whole body when shorter) and returns the cap for the rest; it may throw a FetchError to refuse the body.
- * A declared Content-Length within the cap is read into one preallocated buffer (no second copy of a large body).
- */
+/** True for a generic binary type (a PDF may hide behind it). */
 function isOctetStream(contentType: string): boolean {
   const t = contentType.split(";")[0]!.trim().toLowerCase();
   return t === "application/octet-stream" || t === "binary/octet-stream";
 }
 
+/** A body head that is HTML whatever the content type says (e.g. an error page sent as `application/pdf`). */
+function looksLikeHtml(head: Uint8Array): boolean {
+  const s = new TextDecoder("latin1").decode(head.subarray(0, PDF_SNIFF_BYTES)).toLowerCase();
+  return s.includes("<html") || s.includes("<!doctype html") || s.includes("<head") || s.includes("<body");
+}
+
+const INITIAL_BUFFER = 64 * 1024;
+
+/**
+ * Streams the body with a size cap into ONE buffer: preallocated to a declared Content-Length within the cap, else
+ * grown by doubling (never past the cap), so a large body is never held as chunks plus their concatenation.
+ * `decide` (content sniffing) is called once with the first PDF_SNIFF_BYTES bytes (or the whole body when shorter)
+ * and returns the cap for the rest; it may throw a FetchError to refuse the body.
+ */
 async function readCapped(res: Response, maxBytes: number, signal: AbortSignal, decide?: (head: Uint8Array) => number): Promise<Uint8Array> {
   const declared = Number(res.headers.get("content-length"));
   const hasDeclared = res.headers.has("content-length") && Number.isFinite(declared) && declared >= 0;
@@ -102,22 +102,13 @@ async function readCapped(res: Response, maxBytes: number, signal: AbortSignal, 
     return new Uint8Array(0);
   }
   const reader = res.body.getReader();
-  // While sniffing, the final cap is unknown: chunks first, the buffer is allocated once `decide` has answered.
-  let buf: Uint8Array | null = !decide && hasDeclared && declared > 0 ? new Uint8Array(declared) : null;
-  let chunks: Uint8Array[] = [];
+  let buf = new Uint8Array(hasDeclared ? declared : Math.min(maxBytes, INITIAL_BUFFER));
   let total = 0;
   const runDecide = (): void => {
     const d = decide!;
     decide = undefined;
-    const all = concat(chunks, total);
-    maxBytes = d(all.subarray(0, PDF_SNIFF_BYTES));
+    maxBytes = d(buf.subarray(0, Math.min(total, PDF_SNIFF_BYTES)));
     if ((hasDeclared && declared > maxBytes) || total > maxBytes) throw new FetchError("too_large");
-    chunks = [all];
-    if (hasDeclared && declared >= total && declared > 0) {
-      buf = new Uint8Array(declared);
-      buf.set(all);
-      chunks = [];
-    }
   };
   const aborted = new Promise<never>((_, rej) => {
     if (signal.aborted) rej(new FetchError("timeout", true));
@@ -128,18 +119,16 @@ async function readCapped(res: Response, maxBytes: number, signal: AbortSignal, 
     for (;;) {
       const { done, value } = await Promise.race([reader.read(), aborted]);
       if (done) break;
-      if (total + value.byteLength > maxBytes) throw new FetchError("too_large");
-      if (buf && total + value.byteLength <= buf.byteLength) {
-        buf.set(value, total);
-      } else {
-        // Longer than declared: fall back to chunks.
-        if (buf) {
-          chunks = [buf.subarray(0, total)];
-          buf = null;
-        }
-        chunks.push(value);
+      const end = total + value.byteLength;
+      if (end > maxBytes) throw new FetchError("too_large");
+      if (end > buf.byteLength) {
+        // No (or a wrong) Content-Length: grow; the copy is transient, the old buffer is dropped.
+        const grown = new Uint8Array(Math.min(maxBytes, Math.max(end, buf.byteLength * 2, INITIAL_BUFFER)));
+        grown.set(buf.subarray(0, total));
+        buf = grown;
       }
-      total += value.byteLength;
+      buf.set(value, total);
+      total = end;
       if (decide && total >= PDF_SNIFF_BYTES) runDecide();
     }
     if (decide) runDecide();
@@ -150,8 +139,7 @@ async function readCapped(res: Response, maxBytes: number, signal: AbortSignal, 
     }
     throw new FetchError(signal.aborted ? "timeout" : "network", true);
   }
-  if (buf) return total === buf.byteLength ? buf : buf.subarray(0, total);
-  return concat(chunks, total);
+  return total === buf.byteLength ? buf : buf.subarray(0, total);
 }
 
 function blocked(e: unknown): never {
@@ -226,12 +214,10 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions = {}): Pr
       let kind = contentType === "" ? "html" : kindOf(contentType);
       const disposition = res.headers.get("content-disposition");
       const extra = disposition ? { contentDisposition: disposition } : {};
-      if (pdf && kind === "pdf") {
-        const bytes = await readCapped(res, asPdf(), ctrl.signal);
-        return { url: current.href, status: res.status, contentType, kind, bytes, redirects: hop, ...extra };
-      }
-      // A PDF served without a type or as a generic binary: the magic bytes decide (decisions D18).
-      const sniff = !!pdf && (contentType === "" || isOctetStream(contentType));
+      // A PDF is a PDF only with the `%PDF-` magic in its head, whatever the type says: `application/pdf`, a generic
+      // binary or no type (decisions D18). A mislabelled `application/pdf` body that is HTML is read as HTML.
+      const labelledPdf = kind === "pdf";
+      const sniff = !!pdf && (labelledPdf || contentType === "" || isOctetStream(contentType));
       if (!sniff && !allow.includes(kind)) {
         await res.body?.cancel().catch(() => {});
         throw new FetchError("not_html");
@@ -241,6 +227,7 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions = {}): Pr
           kind = "pdf";
           return asPdf();
         }
+        if (labelledPdf && looksLikeHtml(head)) kind = "html";
         if (!allow.includes(kind)) throw new FetchError("not_html");
         return maxBytes;
       };

@@ -149,6 +149,32 @@ describe("safeFetch", () => {
       expect(r.kind).toBe("html");
       expect(r.bytes.byteLength).toBe(html.byteLength);
     });
+    it("application/pdf without %PDF-: HTML when it looks like HTML, else not_html", async () => {
+      const page = new TextEncoder().encode("<!DOCTYPE html><html><body><p>Not found</p></body></html>");
+      const mis = (async () => new Response(page, { headers: { "content-type": "application/pdf" } })) as never;
+      const r = await safeFetch("https://a.com/x", { fetch: mis, pdf });
+      expect(r.kind).toBe("html");
+      expect(r.bytes).toEqual(page);
+      const junk = (async () => new Response(new Uint8Array(500).fill(0x41), { headers: { "content-type": "application/pdf" } })) as never;
+      await expect(safeFetch("https://a.com/x", { fetch: junk, pdf })).rejects.toMatchObject({ code: "not_html" });
+      // the HTML cap applies once it is known not to be a PDF
+      const big = new TextEncoder().encode("<html>" + "x".repeat(3000));
+      const bigMis = (async () => new Response(big, { headers: { "content-type": "application/pdf" } })) as never;
+      await expect(safeFetch("https://a.com/x", { fetch: bigMis, maxBytes: 2000, pdf })).rejects.toMatchObject({ code: "too_large" });
+    });
+    it("reads a streamed body without Content-Length (many chunks) into one exact buffer", async () => {
+      const src = pdfBytes(3500);
+      for (let i = 20; i < src.length; i++) src[i] = i % 251;
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+          for (let i = 0; i < src.length; i += 100) c.enqueue(src.slice(i, i + 100));
+          c.close();
+        },
+      });
+      const r = await safeFetch("https://a.com/x", { fetch: (async () => new Response(stream, { headers: { "content-type": "application/pdf" } })) as never, pdf });
+      expect(r.kind).toBe("pdf");
+      expect(r.bytes).toEqual(src);
+    });
   });
   it("classifies http errors", async () => {
     const mk = (s: number) => safeFetch("https://a.com/", { fetch: (async () => new Response("x", { status: s })) as never });

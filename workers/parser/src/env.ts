@@ -2,7 +2,8 @@ import type { ParseResult } from "@sroka/shared";
 
 /** The slice of LibraryDO's RPC surface the parser uses (the class lives in workers/api). */
 export interface LibraryParserRpc {
-  markParsed(itemId: string, result: ParseResult): Promise<{ ok: boolean }>;
+  /** `error: "storage_full"`: a fetched PDF over the quota was refused and the item ended failed with it (D18). */
+  markParsed(itemId: string, result: ParseResult): Promise<{ ok: boolean; error?: "storage_full" }>;
   /** False when the job is superseded / already done / the item or library is gone. */
   parseWanted(itemId: string, parseGen: number): Promise<boolean>;
   /** GC backfill: re-emits the library's public content refs to D1 `content_refs`; pending > 0 = flush failed. */

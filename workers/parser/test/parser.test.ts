@@ -420,6 +420,35 @@ describe("parser queue consumer", () => {
     expect(row).toEqual({ id: marked[0]!.result.contentId, status: "partial", cacheable: 0 });
   });
 
+  it("follows an lnkd.in link through LinkedIn's interstitial to the destination article", async () => {
+    const short = "https://lnkd.in/dAbc123";
+    const go = "https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fexample.com%2Fpost";
+    stubWeb({
+      [short]: () => new Response(null, { status: 301, headers: { location: go } }),
+      [go]: () => html("<html><head><title>Leaving</title></head><body><p>You are leaving LinkedIn</p></body></html>"),
+      "https://example.com/post": () => html(),
+      "https://example.com/a.png": png,
+      "https://example.com/lead.jpg": png,
+    });
+    await run([msg(job({ url: short }))]);
+    expect(fetched.slice(0, 3)).toEqual([short, go, "https://example.com/post"]);
+    expect(marked[0]!.result).toMatchObject({ status: "ok", title: "Test Post", siteName: "Example" });
+  });
+
+  it("keeps the page an lnkd.in link ends on when it has no external destination (a post)", async () => {
+    const short = "https://lnkd.in/p/dPost";
+    const post = "https://www.linkedin.com/posts/someone_a-post-share-1";
+    stubWeb({
+      [short]: () => new Response(null, { status: 301, headers: { location: post } }),
+      [post]: () => html(),
+      "https://example.com/a.png": png,
+      "https://example.com/lead.jpg": png,
+    });
+    await run([msg(job({ url: short }))]);
+    expect(fetched.slice(0, 2)).toEqual([short, post]);
+    expect(marked[0]!.result.status).toBe("ok");
+  });
+
   it("weekly GC deletes R2 data of user ids that no longer exist", async () => {
     await addUser(base.DB, "alive");
     for (const k of ["private/alive/c1/a.html", "raw/alive/i.html.gz", "private/ghost/c1/a.html", "raw/ghost/i.html.gz", "uploads/ghost/x.csv"]) {

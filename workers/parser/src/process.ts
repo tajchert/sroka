@@ -17,6 +17,8 @@ import {
   type SafeFetchOptions,
   safeFetch,
   hnItemId,
+  isLinkedInShortLink,
+  linkedinDestination,
   tweetRef,
 } from "@sroka/extractor";
 import { displayDomain, hashId, log, normalizeUrl, PARSER_VERSION, r2Keys, urlHash, uuidv7, type ParseJob, type ParseResult } from "@sroka/shared";
@@ -331,6 +333,15 @@ export async function processJob(
       stats.httpStatus = res.status;
       html = decodeHtml(res.bytes, res.contentType);
       baseUrl = res.url;
+      // lnkd.in links to external pages end on LinkedIn's "leaving LinkedIn" interstitial: follow it to the destination
+      // (the cache key and canonical stay the short link's). Anything unrecognised keeps the page fetched above.
+      const dest = isLinkedInShortLink(job.url) ? linkedinDestination(res.url, html) : null;
+      if (dest) {
+        const target = await safeFetch(dest, fetchOptions);
+        stats.httpStatus = target.status;
+        html = decodeHtml(target.bytes, target.contentType);
+        baseUrl = target.url;
+      }
     }
   } catch (e) {
     if (!(e instanceof FetchError)) throw e;

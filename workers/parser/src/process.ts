@@ -17,6 +17,9 @@ import {
   type SafeFetchOptions,
   safeFetch,
   hnItemId,
+  extractLinkedInPost,
+  isLinkedInAuthwall,
+  isLinkedInPostUrl,
   isLinkedInShortLink,
   isOwnHost,
   linkedinDestination,
@@ -110,6 +113,9 @@ export function failedResult(job: ParseJob, error: string): ParseResult {
     parserVersion: PARSER_VERSION,
   };
 }
+
+/** detectPaywall, except on LinkedIn posts (their JSON-LD says `isAccessibleForFree: false` but carries the whole post). */
+const paywallOn = (html: string, url: string): boolean => !isLinkedInPostUrl(url) && detectPaywall(html);
 
 /** Triggers that mean "this host is bot-walling us": a live wall marker only skips a render for these. */
 function isWallTrigger(trigger: string): boolean {
@@ -389,8 +395,15 @@ export async function processJob(
   if (apiArticle) chosen = apiArticle;
   else if (html !== null) {
     wall = isPrivate ? null : detectBotWall(html);
+    // LinkedIn's sign-in wall in place of a post is a block (reason "The site blocks Sroka."), not an article.
+    if (!wall && !isPrivate && isLinkedInAuthwall(html, baseUrl)) wall = "challenge";
     if (wall !== "challenge") chosen = safeExtract(html, baseUrl, extractOptions, job.itemId);
-    paywallMarker = !isPrivate && !!chosen && detectPaywall(html);
+    // A LinkedIn post (JSON-LD) is complete however short it is: never `partial`, never rendered.
+    if (chosen && isLinkedInPostUrl(baseUrl) && extractLinkedInPost(html, baseUrl)) {
+      extractOptions.minTextChars = 1;
+      minChars = 1;
+    }
+    paywallMarker = !isPrivate && !!chosen && paywallOn(html, baseUrl);
     paywalled = paywallMarker && chosen!.text.length < PAYWALL_MAX_TEASER_CHARS;
   }
   // 2a'. A capture with little text (cookie/consent wall, collapsed or not-yet-loaded content): try a plain server
@@ -411,7 +424,7 @@ export async function processJob(
         if (!chosen || fex.text.length > chosen.text.length) {
           chosen = fex;
           baseUrl = res.url;
-          paywallMarker = detectPaywall(fhtml);
+          paywallMarker = paywallOn(fhtml, res.url);
           paywalled = paywallMarker && fex.text.length < PAYWALL_MAX_TEASER_CHARS;
           stats.method = "fetch";
           stats.httpStatus = res.status;
@@ -465,7 +478,7 @@ export async function processJob(
           stats.fallbackOutcome = rex.text.length >= minChars ? "ok" : "partial";
           if (better) {
             chosen = rex;
-            paywallMarker = detectPaywall(r.html);
+            paywallMarker = paywallOn(r.html, r.finalUrl);
             paywalled = paywallMarker && rex.text.length < PAYWALL_MAX_TEASER_CHARS;
             baseUrl = r.finalUrl;
             stats.method = "render";

@@ -131,3 +131,5 @@ Branch: `feat/parser` could not be checked out here because worktree `wf_2331d63
 **CONTRACT ISSUES:** none new. The ref-counting split between parser and LibraryDO (design §9.3 versus api.md §9) is still unresolved. The parser now follows api.md §9. If the integrator makes LibraryDO ref-count instead, remove `incrementRefCount` to avoid double counting.
 
 **Notes for the integrator:** `cpu_ms: 300000` requires a paid-plan Workers account. No dependencies were added.
+
+**LinkedIn posts (2026-11-29):** `linkedin.com/posts/…` pages (also via `lnkd.in/p/…`) are extracted from their JSON-LD post (`extractLinkedInPost`), never `partial`/`paywalled`; a sign-in wall fails `bot_wall` (decisions D11).

@@ -29,6 +29,8 @@ export const TRACKING_PARAMS: ReadonlySet<string> = new Set([
   "_hsenc",
   "_hsmktg",
   "yclid",
+  // LinkedIn share links: `rcm` is the sharer's member id
+  "rcm",
 ]);
 
 export class InvalidUrlError extends Error {

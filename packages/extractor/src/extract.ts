@@ -2,6 +2,7 @@ import { Readability } from "@mozilla/readability";
 import Defuddle from "defuddle";
 import { parseHTML } from "linkedom";
 import { extractReddit } from "./reddit.ts";
+import { extractLinkedInPost } from "./linkedin-post.ts";
 import { absolutizeUrl } from "./sanitize.ts";
 
 export interface Extracted {
@@ -170,7 +171,7 @@ function runReadability(doc: Doc): { article: NonNullable<ReturnType<Readability
  */
 export function extractArticle(html: string, url: string, opts: ExtractOptions = {}): Extracted | null {
   // Site-specific extractors first (they return null when the page doesn't look as expected).
-  const site = extractReddit(html, url);
+  const site = extractReddit(html, url) ?? extractLinkedInPost(html, url);
   if (site) return site;
   const removeSelectors = opts.removeSelectors ?? [];
   const document = prepare(html, url, removeSelectors);

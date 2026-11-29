@@ -35,7 +35,7 @@ public enum Vocabulary {
         "paywalled": Reason.paywalled,
         "http_401": Reason.blocked,
         "http_403": Reason.blocked,
-        "http_429": Reason.blocked,
+        "http_429": Reason.noResponse,
         "http_404": Reason.gone,
         "http_410": Reason.gone,
         "timeout": Reason.noResponse,

@@ -367,6 +367,64 @@ describe("paywall detection", () => {
     expect((await text(marked[0]!)).length).toBeGreaterThanOrEqual(8000);
   });
 
+  it("a full-length article with the marker stays ok but is never shared (cacheable = 0)", async () => {
+    const FULL = `<!doctype html><html><head><title>Full</title>${LD}</head><body><article><h1>Full</h1><p>${para.repeat(100)}</p></article></body></html>`;
+    routes[URL1] = () => htmlRes(FULL);
+    await run(msg(job()));
+    expect(marked[0]).toMatchObject({ status: "ok" });
+    expect(await base.DB.prepare("SELECT status, cacheable FROM content").first()).toEqual({ status: "ok", cacheable: 0 });
+    // the same article without the marker is shared
+    routes[URL1] = () => htmlRes(FULL.replace(LD, ""));
+    await run(msg(job({ force: true })));
+    expect(await base.DB.prepare("SELECT COUNT(*) AS n FROM content WHERE cacheable = 1").first()).toEqual({ n: 1 });
+  });
+
+  it("the 8000-char rule is exact: 7999 chars is partial/paywalled, 8000 is ok", async () => {
+    const page = (n: number) =>
+      `<!doctype html><html><head><title>B</title>${LD}</head><body><article><p>${"a".repeat(n)}</p></article></body></html>`;
+    routes[URL1] = () => htmlRes(page(7000));
+    await run(msg(job({ force: true })));
+    const offset = ((await attempts()).at(-1)!.text_chars as number) - 7000; // extracted text length minus body length
+    routes[URL1] = () => htmlRes(page(7999 - offset));
+    await run(msg(job({ force: true })));
+    expect((await attempts()).at(-1)).toMatchObject({ text_chars: 7999, status: "partial", error_code: "paywalled" });
+    routes[URL1] = () => htmlRes(page(8000 - offset));
+    await run(msg(job({ force: true })));
+    expect((await attempts()).at(-1)).toMatchObject({ text_chars: 8000, status: "ok", error_code: null });
+  });
+
+  it("render branch: a long rendered page with the marker is ok and not cacheable", async () => {
+    routes[URL1] = () => htmlRes("denied", 403);
+    renderHtml = `<!doctype html><html><head><title>R</title>${LD}</head><body><article><p>${para.repeat(100)}</p></article></body></html>`;
+    await run(msg(job()));
+    expect(marked[0]).toMatchObject({ status: "ok" });
+    expect(marked[0]!.error).toBeUndefined();
+    expect((await attempts())[0]).toMatchObject({ method: "render", status: "ok" });
+    expect(await base.DB.prepare("SELECT status, cacheable FROM content").first()).toEqual({ status: "ok", cacheable: 0 });
+  });
+
+  it("render branch: a short rendered page with the marker is partial/paywalled", async () => {
+    routes[URL1] = () => htmlRes("denied", 403);
+    renderHtml = `<!doctype html><html><head><title>R</title>${LD}</head><body><article><p>${para.repeat(8)}</p></article></body></html>`;
+    await run(msg(job()));
+    expect(marked[0]).toMatchObject({ status: "partial", error: "paywalled" });
+  });
+
+  it("capture-fallback branch: long fetched text with the marker is ok; a short teaser is paywalled", async () => {
+    const rawKey = r2Keys.raw("u1", ITEM);
+    const gz = await new Response(new Blob([SHORT]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+    await base.CONTENT.put(rawKey, gz);
+    const withLd = (n: number) =>
+      `<!doctype html><html><head><title>F</title>${LD}</head><body><article><p>${para.repeat(n)}</p></article></body></html>`;
+    routes[URL1] = () => htmlRes(withLd(100));
+    await run(msg(job({ rawKey })));
+    expect(marked[0]).toMatchObject({ status: "ok", contentPrivate: true });
+    expect(marked[0]!.error).toBeUndefined();
+    routes[URL1] = () => htmlRes(withLd(5));
+    await run(msg(job({ rawKey, force: true })));
+    expect(marked[1]).toMatchObject({ status: "partial", error: "paywalled" });
+  });
+
   it("long page with paywall markup is still partial (full text kept)", async () => {
     routes[URL1] = () => htmlRes(PAYWALLED_LONG);
     await run(msg(job()));
@@ -381,5 +439,74 @@ describe("paywall detection", () => {
     await run(msg(job({ rawKey })));
     expect(marked[0]).toMatchObject({ status: "ok" });
     expect(marked[0]!.error).toBeUndefined();
+  });
+});
+
+describe("lnkd.in destinations", () => {
+  const SHORTLINK = "https://lnkd.in/dAbc123";
+  const GO = "https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fexample.com%2Fpost";
+  const INTERSTITIAL = "<html><head><title>Leaving</title></head><body><p>You are leaving LinkedIn</p></body></html>";
+  const redirect = (to: string) => () => new Response(null, { status: 301, headers: { location: to } });
+  beforeEach(() => {
+    routes = { [URL1]: () => htmlRes(LONG), [SHORTLINK]: redirect(GO), [GO]: () => htmlRes(INTERSTITIAL) };
+  });
+
+  it("destination 403: the render fallback gets the destination, never the interstitial", async () => {
+    routes[URL1] = () => htmlRes("denied", 403);
+    await run(msg(job({ url: SHORTLINK })));
+    expect(quickAction).toHaveBeenCalledTimes(1);
+    expect(quickAction.mock.calls[0]![1]).toMatchObject({ url: URL1 });
+    expect(marked[0]).toMatchObject({ status: "ok" });
+    expect(await text(marked[0]!)).not.toMatch(/leaving LinkedIn/i);
+  });
+
+  it("destination 403 with the render fallback off: failed http_403, not the interstitial", async () => {
+    routes[URL1] = () => htmlRes("denied", 403);
+    await run(msg(job({ url: SHORTLINK })), mkEnv({ BROWSER_RENDER_ENABLED: "false" }));
+    expect(quickAction).not.toHaveBeenCalled();
+    expect(marked[0]).toMatchObject({ status: "failed", error: "http_403" });
+  });
+
+  it("destination 404: failed http_404", async () => {
+    routes[URL1] = () => htmlRes("gone", 404);
+    await run(msg(job({ url: SHORTLINK })));
+    expect(quickAction).not.toHaveBeenCalled();
+    expect(marked[0]).toMatchObject({ status: "failed", error: "http_404" });
+  });
+
+  it("anchor fallback end to end: the short link itself serves the interstitial", async () => {
+    routes[SHORTLINK] = () =>
+      htmlRes(`<html><body><a class="in-page__destination-link" href="https://example.com/post" data-tracking-control-name="in_page_external_link_click">x</a></body></html>`);
+    await run(msg(job({ url: SHORTLINK })));
+    expect(fetched.map((f) => f.url).slice(0, 2)).toEqual([SHORTLINK, URL1]);
+    expect(marked[0]).toMatchObject({ status: "ok" });
+  });
+
+  it("a destination on our own host is blocked_url", async () => {
+    const go = "https://www.linkedin.com/safety/go/?url=http%3A%2F%2F127.0.0.1%3A8787%2Fx";
+    routes[SHORTLINK] = redirect(go);
+    routes[go] = () => htmlRes(INTERSTITIAL);
+    await run(msg(job({ url: SHORTLINK })));
+    expect(marked[0]).toMatchObject({ status: "failed", error: "blocked_url" });
+  });
+
+  it("the destination's site rule applies: disabled, stripParams, userAgent", async () => {
+    const dest = "https://example.com/post?utm_source=x&id=1";
+    const go = `https://www.linkedin.com/safety/go/?url=${encodeURIComponent(dest)}`;
+    routes[SHORTLINK] = redirect(go);
+    routes[go] = () => htmlRes(INTERSTITIAL);
+    routes["https://example.com/post?id=1"] = () => htmlRes(LONG);
+    await putRule("example.com", { stripParams: ["utm_source"], userAgent: "browser" });
+    await run(msg(job({ url: SHORTLINK })));
+    expect(fetched.at(-1)).toMatchObject({ url: "https://example.com/post?id=1", ua: BROWSER_UA });
+    expect(marked[0]).toMatchObject({ status: "ok" });
+    expect((await attempts())[0]).toMatchObject({ rule_applied: 1 });
+
+    clearSiteRuleCache();
+    await putRule("example.com", { disabled: true });
+    fetched = [];
+    await run(msg(job({ url: SHORTLINK, force: true })));
+    expect(marked[1]).toMatchObject({ status: "failed", error: "site_disabled" });
+    expect(fetched.map((f) => f.url)).toEqual([SHORTLINK, go]);
   });
 });

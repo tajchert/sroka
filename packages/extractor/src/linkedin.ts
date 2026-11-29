@@ -38,11 +38,14 @@ function accept(raw: string | null | undefined): string | null {
 
 function decodeAttr(s: string): string {
   return s
-    .replace(/&amp;/g, "&")
+    .replace(/&#x([0-9a-f]+);|&#(\d+);/gi, (m, hex: string | undefined, dec: string | undefined) => {
+      const cp = hex !== undefined ? parseInt(hex, 16) : Number(dec);
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : m;
+    })
     .replace(/&quot;/g, '"')
-    .replace(/&#x2F;/gi, "/")
-    .replace(/&#x3A;/gi, ":")
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)));
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
 }
 
 /**
@@ -59,6 +62,14 @@ export function linkedinDestination(finalUrl: string, html: string): string | nu
   } catch {
     // fall through to the markup
   }
+  // The anchor fallback only applies to the interstitial / short link itself, not to an arbitrary page.
+  let finalHost = "";
+  try {
+    finalHost = new URL(finalUrl).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (!isLinkedInHost(finalHost)) return null;
   for (const m of html.matchAll(/<a\b[^>]*>/gi)) {
     const tag = m[0];
     if (!DEST_MARKERS.some((k) => tag.includes(k))) continue;

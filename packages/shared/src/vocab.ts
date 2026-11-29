@@ -39,7 +39,7 @@ const EXACT: Record<string, string> = {
   paywalled: REASONS.paywalled,
   http_401: REASONS.blocked,
   http_403: REASONS.blocked,
-  http_429: REASONS.blocked,
+  http_429: REASONS.noResponse,
   http_404: REASONS.gone,
   http_410: REASONS.gone,
   timeout: REASONS.noResponse,

@@ -9,7 +9,7 @@ struct VocabularyTests {
         #expect(Vocabulary.failureReason("paywalled") == "It's for subscribers only.")
         #expect(Vocabulary.failureReason("http_404") == "The page is gone.")
         #expect(Vocabulary.failureReason("http_403") == "The site blocks Sroka.")
-        #expect(Vocabulary.failureReason("http_429") == "The site blocks Sroka.")
+        #expect(Vocabulary.failureReason("http_429") == "The site didn't respond.")
         #expect(Vocabulary.failureReason("http_503") == "The site didn't respond.")
         #expect(Vocabulary.failureReason("not_html") == "It isn't an article.")
     }

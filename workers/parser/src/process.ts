@@ -269,15 +269,16 @@ export async function processJob(
 
   // Site rule (KV CONFIG, 60 s isolate cache). Applies to captures too, except the render settings.
   const site = await loadSiteRule(env.CONFIG, hostOf(job.url), now);
-  const rule = site?.rule;
+  let rule = site?.rule;
   stats.ruleApplied = !!rule;
   if (rule?.disabled) return failedResult(job, "site_disabled");
-  const extractOptions: ExtractOptions = {
-    ...(rule?.removeSelectors ? { removeSelectors: rule.removeSelectors } : {}),
-    ...(rule?.contentSelector ? { contentSelector: rule.contentSelector } : {}),
-    ...(rule?.minTextChars !== undefined ? { minTextChars: rule.minTextChars } : {}),
-  };
-  const minChars = rule?.minTextChars ?? PARTIAL_BELOW_CHARS;
+  const optionsFor = (r: typeof rule): ExtractOptions => ({
+    ...(r?.removeSelectors ? { removeSelectors: r.removeSelectors } : {}),
+    ...(r?.contentSelector ? { contentSelector: r.contentSelector } : {}),
+    ...(r?.minTextChars !== undefined ? { minTextChars: r.minTextChars } : {}),
+  });
+  let extractOptions = optionsFor(rule);
+  let minChars = rule?.minTextChars ?? PARTIAL_BELOW_CHARS;
 
   if (sharedCache && !job.force) {
     const hit = await cacheLookup(env, hash, now);
@@ -289,7 +290,7 @@ export async function processJob(
   }
 
   const fetchOptions: SafeFetchOptions = { fetch: deps.fetch, ownHosts: ownHosts(env) };
-  const pageUrl = isPrivate ? job.url : stripParams(job.url, rule?.stripParams);
+  let pageUrl = isPrivate ? job.url : stripParams(job.url, rule?.stripParams);
 
   // 0. X / Twitter posts and Hacker News items: the JSON APIs beat both the page and a capture of it (captures too:
   // what the API returns is public). A post is complete however short it is, so it is never `partial` and never
@@ -331,13 +332,24 @@ export async function processJob(
     } else {
       const res = await safeFetch(pageUrl, { ...fetchOptions, ...(rule?.userAgent === "browser" ? { userAgent: BROWSER_UA } : {}) });
       stats.httpStatus = res.status;
-      html = decodeHtml(res.bytes, res.contentType);
+      const pageHtml = decodeHtml(res.bytes, res.contentType);
+      html = pageHtml;
       baseUrl = res.url;
       // lnkd.in links to external pages end on LinkedIn's "leaving LinkedIn" interstitial: follow it to the destination
       // (the cache key and canonical stay the short link's). Anything unrecognised keeps the page fetched above.
-      const dest = isLinkedInShortLink(job.url) ? linkedinDestination(res.url, html) : null;
+      const dest = isLinkedInShortLink(job.url) ? linkedinDestination(res.url, pageHtml) : null;
       if (dest) {
-        const target = await safeFetch(dest, fetchOptions);
+        // From here on the destination is the page: its site rule applies, and a failed fetch of it must not fall back
+        // to the interstitial (html stays null; the render fallback below also gets the destination).
+        rule = (await loadSiteRule(env.CONFIG, hostOf(dest), now))?.rule;
+        stats.ruleApplied = !!rule;
+        if (rule?.disabled) return failedResult(job, "site_disabled");
+        extractOptions = optionsFor(rule);
+        minChars = rule?.minTextChars ?? PARTIAL_BELOW_CHARS;
+        pageUrl = stripParams(dest, rule?.stripParams);
+        html = null;
+        baseUrl = dest;
+        const target = await safeFetch(pageUrl, { ...fetchOptions, ...(rule?.userAgent === "browser" ? { userAgent: BROWSER_UA } : {}) });
         stats.httpStatus = target.status;
         html = decodeHtml(target.bytes, target.contentType);
         baseUrl = target.url;
@@ -359,11 +371,15 @@ export async function processJob(
   let chosen: Extracted | null = null;
   // A logged-out page of a paywalled article only has the teaser (never checked for captures: the user had access).
   let paywalled = false;
+  // detectPaywall matched on the chosen page, even if the text is long enough to be the full article: such a page is
+  // kept `ok` but never shared through the cache.
+  let paywallMarker = false;
   if (apiArticle) chosen = apiArticle;
   else if (html !== null) {
     wall = isPrivate ? null : detectBotWall(html);
     if (wall !== "challenge") chosen = safeExtract(html, baseUrl, extractOptions, job.itemId);
-    paywalled = !isPrivate && !!chosen && chosen.text.length < PAYWALL_MAX_TEASER_CHARS && detectPaywall(html);
+    paywallMarker = !isPrivate && !!chosen && detectPaywall(html);
+    paywalled = paywallMarker && chosen!.text.length < PAYWALL_MAX_TEASER_CHARS;
   }
   // 2a'. A capture with little text (cookie/consent wall, collapsed or not-yet-loaded content): try a plain server
   // fetch and keep whichever text is longer. The result stays private either way (no render, no shared cache).
@@ -383,7 +399,8 @@ export async function processJob(
         if (!chosen || fex.text.length > chosen.text.length) {
           chosen = fex;
           baseUrl = res.url;
-          paywalled = fex.text.length < PAYWALL_MAX_TEASER_CHARS && detectPaywall(fhtml);
+          paywallMarker = detectPaywall(fhtml);
+          paywalled = paywallMarker && fex.text.length < PAYWALL_MAX_TEASER_CHARS;
           stats.method = "fetch";
           stats.httpStatus = res.status;
         }
@@ -431,7 +448,8 @@ export async function processJob(
           stats.fallbackOutcome = rex.text.length >= minChars ? "ok" : "partial";
           if (better) {
             chosen = rex;
-            paywalled = rex.text.length < PAYWALL_MAX_TEASER_CHARS && detectPaywall(r.html);
+            paywallMarker = detectPaywall(r.html);
+            paywalled = paywallMarker && rex.text.length < PAYWALL_MAX_TEASER_CHARS;
             baseUrl = r.finalUrl;
             stats.method = "render";
             if (r.httpStatus !== null) stats.httpStatus = r.httpStatus;
@@ -508,7 +526,7 @@ export async function processJob(
           built.meta.lang,
           built.packageBytes,
           now,
-          sharedCache && cached.status === "ok" ? 1 : 0,
+          sharedCache && cached.status === "ok" && !paywallMarker ? 1 : 0,
         )
         .run();
     } catch (e) {

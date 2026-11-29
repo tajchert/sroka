@@ -11,7 +11,7 @@ fun failureReason(parseError: String?): FailureReason? {
     val code = parseError?.trim()?.lowercase().orEmpty()
     return when {
         code == "bot_wall" || code == "render_bot_wall" ||
-            code == "http_401" || code == "http_403" || code == "http_429" -> FailureReason.BOT_WALL
+            code == "http_401" || code == "http_403" -> FailureReason.BOT_WALL
         code == "paywalled" -> FailureReason.PAYWALLED
         code == "http_404" || code == "http_410" -> FailureReason.GONE
         code.startsWith("http_") || code == "timeout" || code == "network" ||

@@ -25,7 +25,7 @@ describe("failureReason", () => {
     ["http_500", "The site didn't respond."],
     ["http_401", "The site blocks Sroka."],
     ["http_403", "The site blocks Sroka."],
-    ["http_429", "The site blocks Sroka."],
+    ["http_429", "The site didn't respond."],
     ["timeout", "The site didn't respond."],
     ["network", "The site didn't respond."],
     ["too_many_redirects", "The site didn't respond."],

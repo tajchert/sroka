@@ -24,6 +24,11 @@ describe("linkedinDestination", () => {
     expect(linkedinDestination("https://www.linkedin.com/safety/go", interstitial("https://example.com/a?b=1&amp;c=2"))).toBe("https://example.com/a?b=1&c=2");
     expect(linkedinDestination("https://lnkd.in/x", `<a href="https://example.org/z" data-tracking-control-name="external_url_click">z</a>`)).toBe("https://example.org/z");
   });
+  it("decodes numeric entities and ignores the anchor fallback on foreign pages", () => {
+    expect(linkedinDestination("https://lnkd.in/x", interstitial("https&#58;&#x2F;&#x2f;example.com/a&#63;b=1&amp;c=2"))).toBe("https://example.com/a?b=1&c=2");
+    expect(linkedinDestination("https://lnkd.in/x", interstitial("&#99999999999;://x"))).toBeNull();
+    expect(linkedinDestination("https://evil.example/page", interstitial("https://example.com/a"))).toBeNull();
+  });
   it("rejects non-http, linkedin and lnkd.in destinations and unrelated pages", () => {
     expect(linkedinDestination("https://www.linkedin.com/safety/go?url=javascript%3Aalert(1)", "")).toBeNull();
     expect(linkedinDestination("https://www.linkedin.com/safety/go", interstitial("https://www.linkedin.com/in/someone"))).toBeNull();

@@ -13,6 +13,17 @@ export function clientKind(headers: Headers): ClientKind | null {
 }
 
 /**
+ * Analytics Engine `save` source for item.add ops arriving via `POST /v1/sync/push` (docs/observability.md).
+ * Android: `User-Agent: Sroka-Android/<v>`; iOS: `User-Agent: Sroka-iOS/<v>`; any other sync client: `sync`.
+ */
+export function syncSaveSource(headers: Headers): "android" | "ios" | "sync" {
+  const ua = headers.get("user-agent") ?? "";
+  if (ua.startsWith("Sroka-Android/")) return "android";
+  if (ua.startsWith("Sroka-iOS/")) return "ios";
+  return "sync";
+}
+
+/**
  * `${userId}:${kind}` already recorded by this isolate, so steady-state requests make no DO call. Bounded
  * best-effort cache: cleared at SEEN_MAX, after which a pair may call the DO again (harmless, the DO write is once).
  */

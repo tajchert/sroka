@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { DeleteAccountRequest, hashId, log, toApiError, type MeResponse } from "@sroka/shared";
 import type { AppEnv, Env } from "../env.ts";
 import * as authSchema from "../db/auth-schema.ts";
-import { jobs } from "../db/schema.ts";
+import { jobs, libraryStats } from "../db/schema.ts";
 import { deletePrefix } from "../r2.ts";
 import { isAdminEmail } from "./admin.ts";
 import { clientKind } from "../clients.ts";
@@ -88,6 +88,7 @@ export async function deleteAccountData(
   // One atomic batch; session last so a failure leaves the user signed in and able to retry.
   await db.batch([
     db.delete(jobs).where(eq(jobs.userId, userId)),
+    db.delete(libraryStats).where(eq(libraryStats.userId, userId)),
     db.delete(authSchema.account).where(eq(authSchema.account.userId, userId)),
     db.delete(authSchema.verification).where(
       inArray(

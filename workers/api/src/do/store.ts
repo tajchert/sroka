@@ -75,6 +75,18 @@ export type AddPdfResult =
 export interface ApplyResult {
   response: PushResponse;
   parseJobs: ParseJob[];
+  /** item.add ops applied by this call (not rejected, not a replay of an already-applied opId). Usage metric only. */
+  addsApplied?: number;
+}
+
+/** Live-item counts for D1 `library_stats` (usage analytics). */
+export interface LibraryCounts {
+  items: number;
+  unread: number;
+  archived: number;
+  favorites: number;
+  articles: number;
+  pdfs: number;
 }
 
 export type PullPage = { data: Omit<PullResponse, "items"> & { items: ItemData[] } } | { error: "resync_required" };
@@ -350,6 +362,7 @@ export class LibraryStore {
     const rejected: PushResponse["rejected"] = [];
     const aliases: Record<string, string> = {};
     const parseJobs: ParseJob[] = [];
+    let addsApplied = 0;
 
     ops.forEach((op, i) => {
       const done = this.first<{ alias: string | null }>(
@@ -376,6 +389,7 @@ export class LibraryStore {
           return alias;
         }, now);
         applied.push(op.opId);
+        if (op.type === "item.add") addsApplied++;
         if (alias && op.type === "item.add") aliases[op.itemId] = alias;
         parseJobs.push(...ctx.jobs);
       } catch (e) {
@@ -390,7 +404,7 @@ export class LibraryStore {
       }
     });
 
-    return { response: { applied, rejected, aliases, cursor: this.getMeta("seq") }, parseJobs };
+    return { response: { applied, rejected, aliases, cursor: this.getMeta("seq") }, parseJobs, addsApplied };
   }
 
   /** Returns the alias target for an aliased item.add, else null. Throws Reject. */
@@ -1231,6 +1245,24 @@ export class LibraryStore {
     )!;
     const t = this.first<{ n: number }>("SELECT COUNT(*) AS n FROM tags WHERE deleted_at IS NULL")!;
     return { unread: Number(r.unread), archived: Number(r.archived), favorites: Number(r.favorites), tags: Number(t.n) };
+  }
+
+  /** Live-item counts for D1 `library_stats` (read-only, one scan). */
+  libraryCounts(): LibraryCounts {
+    const r = this.first<Record<keyof LibraryCounts, number>>(
+      `SELECT COUNT(*) AS items, COALESCE(SUM(status = 'unread'), 0) AS unread, COALESCE(SUM(status = 'archived'), 0) AS archived,
+              COALESCE(SUM(is_favorite = 1), 0) AS favorites, COALESCE(SUM(kind = 'pdf'), 0) AS pdfs,
+              COALESCE(SUM(kind <> 'pdf'), 0) AS articles
+         FROM items WHERE deleted_at IS NULL`,
+    )!;
+    return {
+      items: Number(r.items),
+      unread: Number(r.unread),
+      archived: Number(r.archived),
+      favorites: Number(r.favorites),
+      articles: Number(r.articles),
+      pdfs: Number(r.pdfs),
+    };
   }
 
   /** All live items (export). Ordered by savedAt ascending. */

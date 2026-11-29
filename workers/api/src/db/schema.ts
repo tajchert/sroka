@@ -126,3 +126,18 @@ export const renderBudget = sqliteTable(
   },
   (t) => [index("render_budget_expires").on(t.expiresAt)],
 );
+
+/**
+ * Per-user library counts for usage analytics (docs/observability.md "Library stats"). Upserted by the user's
+ * LibraryDO from its maintenance alarm, at most once per 6 h; deleted with the account. Counts live items only.
+ */
+export const libraryStats = sqliteTable("library_stats", {
+  userId: text("user_id").primaryKey(),
+  items: integer("items").notNull().default(0),
+  unread: integer("unread").notNull().default(0),
+  archived: integer("archived").notNull().default(0),
+  favorites: integer("favorites").notNull().default(0),
+  articles: integer("articles").notNull().default(0),
+  pdfs: integer("pdfs").notNull().default(0),
+  updatedAt: integer("updated_at").notNull(),
+});

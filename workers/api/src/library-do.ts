@@ -79,6 +79,8 @@ const PUSH_INTERVAL_MS = 60 * 1000;
 const ALARM_SLACK_MS = 1000;
 /** Retry delay after alarm maintenance threw (queue send, D1). */
 const MAINT_RETRY_MS = 5 * 60 * 1000;
+/** D1 `library_stats` is refreshed from alarm maintenance at most this often (usage analytics). */
+export const LIBRARY_STATS_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 export class LibraryDestroyedError extends Error {
   constructor() {
@@ -690,6 +692,36 @@ export class LibraryDO extends DurableObject<Env> {
   }
 
   /**
+   * Upserts this library's live-item counts into D1 `library_stats` (usage analytics, docs/observability.md).
+   * Runs from alarm maintenance, at most once per LIBRARY_STATS_INTERVAL_MS, and skips the D1 write when the
+   * counts are unchanged since the last successful write (so an idle library costs no D1 writes). The row is
+   * only written while the D1 user exists, so a flush racing an account deletion can't leave an orphan row.
+   * Never throws: a failure is logged and retried at the next maintenance.
+   */
+  private async flushLibraryStats(now: number): Promise<void> {
+    if (this.isDestroyed() || now - this.store.getMeta("stats_flushed_at") < LIBRARY_STATS_INTERVAL_MS) return;
+    try {
+      const c = this.store.libraryCounts();
+      const snapshot = JSON.stringify(c);
+      if (snapshot !== this.store.getMetaText("stats_last")) {
+        await this.env.DB.prepare(
+          `INSERT INTO library_stats (user_id, items, unread, archived, favorites, articles, pdfs, updated_at)
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE EXISTS (SELECT 1 FROM "user" WHERE id = ?1)
+           ON CONFLICT (user_id) DO UPDATE SET items = excluded.items, unread = excluded.unread, archived = excluded.archived,
+             favorites = excluded.favorites, articles = excluded.articles, pdfs = excluded.pdfs, updated_at = excluded.updated_at`,
+        )
+          .bind(this.userId(), c.items, c.unread, c.archived, c.favorites, c.articles, c.pdfs, now)
+          .run();
+        if (this.isDestroyed()) return;
+        this.store.setMetaText("stats_last", snapshot);
+      }
+      this.store.setMetaNumber("stats_flushed_at", now);
+    } catch (e) {
+      log.warnException("LibraryDO library_stats flush failed", e, { event: "library_stats_flush_failed" });
+    }
+  }
+
+  /**
    * One alarm, two jobs: maintenance (prune, content-ref retry, PDF + stale-pending sweeps; daily or earlier via
    * scheduleSweepIn, meta `maint_due_at`) and the coalesced sync push (meta `push_due_at`). It always re-arms at
    * the earliest remaining due time, so push firings never lose the daily maintenance.
@@ -729,6 +761,7 @@ export class LibraryDO extends DurableObject<Env> {
       await this.ctx.storage.setAlarm(this.nextAlarmAt());
     }
     if (!doMaint || this.isDestroyed()) return;
+    await this.flushLibraryStats(now);
     try {
       await this.flushRefsIfPending(); // retries failed content-ref flushes (errors are swallowed)
       const t0 = Date.now();

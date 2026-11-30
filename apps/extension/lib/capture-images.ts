@@ -13,6 +13,7 @@ export async function pageImagesForCapture(): Promise<CapturedImage[]> {
     const MAX_ONE = 2 * 1024 * 1024; // LIMITS.maxCapturedImageBytes (decoded)
     const MAX_TOTAL = 5 * 1024 * 1024; // LIMITS.maxCapturedImagesTotalBytes (decoded)
     const MAX_URLS = 10; // CapturedImage.urls max
+    const MAX_URL_LENGTH = 4096; // LIMITS.maxUrlLength: a longer alias would make the whole request a 400
     const PARALLEL = 4;
     const DEADLINE_MS = 3000;
     const TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/bmp"];
@@ -24,7 +25,7 @@ export async function pageImagesForCapture(): Promise<CapturedImage[]> {
       if (!x || !x.trim()) return null;
       try {
         const u = new URL(x.trim(), document.baseURI);
-        return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
+        return (u.protocol === "http:" || u.protocol === "https:") && u.href.length <= MAX_URL_LENGTH ? u.href : null;
       } catch {
         return null;
       }
@@ -116,11 +117,13 @@ export async function pageImagesForCapture(): Promise<CapturedImage[]> {
     cands.forEach((c, i) => {
       const r = results[i];
       if (!r || out.length >= MAX_IMAGES || sum + r.bytes.length > MAX_TOTAL) return;
-      sum += r.bytes.length;
+      const urls = aliases(c.img);
+      if (!urls.length) return;
       let bin = "";
       // 24576 is a multiple of 3, so each chunk encodes without padding and the pieces concatenate.
       for (let o = 0; o < r.bytes.length; o += 24576) bin += btoa(String.fromCharCode.apply(null, Array.from(r.bytes.subarray(o, o + 24576))));
-      out.push({ urls: aliases(c.img), contentType: r.type as CapturedImage["contentType"], data: bin });
+      sum += r.bytes.length;
+      out.push({ urls, contentType: r.type as CapturedImage["contentType"], data: bin });
     });
     return out;
   } catch {

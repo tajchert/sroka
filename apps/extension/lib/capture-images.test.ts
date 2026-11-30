@@ -109,6 +109,23 @@ describe("pageImagesForCapture", () => {
     expect(await pageImagesForCapture()).toHaveLength(2);
   });
 
+  it("drops aliases over LIMITS.maxUrlLength (inlined 4096) and images left without any", async () => {
+    setup();
+    const long = `/${"x".repeat(LIMITS.maxUrlLength)}.png`;
+    addImg("/a.png", { attrs: { srcset: `${long} 2000w`, "data-src": long } });
+    addImg(long);
+    const out = await pageImagesForCapture();
+    expect(out).toHaveLength(1);
+    expect(out[0]!.urls).toEqual([`${ORIGIN}/a.png`]);
+    for (const u of out[0]!.urls) expect(u.length).toBeLessThanOrEqual(LIMITS.maxUrlLength);
+    // boundary: exactly maxUrlLength is kept
+    document.body.innerHTML = "";
+    const edge = `${ORIGIN}/${"y".repeat(LIMITS.maxUrlLength - ORIGIN.length - 5)}.png`;
+    expect(edge.length).toBe(LIMITS.maxUrlLength);
+    addImg("/b.png", { attrs: { "data-src": edge } });
+    expect((await pageImagesForCapture())[0]!.urls).toContain(edge);
+  });
+
   it("returns [] when everything fails", async () => {
     setup(() => {
       throw new Error("boom");

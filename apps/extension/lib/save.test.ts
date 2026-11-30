@@ -111,6 +111,19 @@ describe("saveTab images", () => {
     expect(bodies[0]).toHaveProperty("html");
     expect(bodies[0]).not.toHaveProperty("images");
   });
+  it("400 with images retries once without images, before the title retry", async () => {
+    await setSettings({ captureHtml: true });
+    pageAndImages();
+    vi.mocked(globalThis.fetch).mockRestore();
+    const seen: Record<string, unknown>[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((async (_u: string, init?: RequestInit) => {
+      const b = await requestJson(init);
+      seen.push(b);
+      return b.images ? jsonRes(400, { error: "invalid_request" }) : jsonRes(202, { item: { id: "i1" }, created: true });
+    }) as never);
+    expect((await saveTab(tab)).ok).toBe(true);
+    expect(seen.map((b) => [!!b.images, !!b.title])).toEqual([[true, true], [false, true]]);
+  });
   it("413 retries without images first, then without html", async () => {
     await setSettings({ captureHtml: true });
     pageAndImages();

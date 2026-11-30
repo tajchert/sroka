@@ -112,7 +112,8 @@ export async function saveWithFallback(body: SaveBody): Promise<SaveResult> {
     return { ok: true, item: r.item, created: r.created };
   } catch (e) {
     if (e instanceof ApiFailure) {
-      if (e.status === 413 && body.images) return saveWithFallback({ ...body, images: undefined });
+      // A 400 with images may be the images' fault (e.g. a URL the API rejects): lose only them, once.
+      if ((e.status === 413 || e.status === 400) && body.images) return saveWithFallback({ ...body, images: undefined });
       if (e.status === 413 && body.html) return saveWithFallback({ ...body, html: undefined });
       if (e.status === 400 && e.code !== "invalid_url" && body.title) return saveWithFallback({ ...body, title: undefined });
       if (e.unauthorized || e.retryable) {

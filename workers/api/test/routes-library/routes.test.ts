@@ -1,4 +1,4 @@
-import { LIMITS, PARSER_VERSION, uuidv7, verifyContentPath } from "@sroka/shared";
+import { LIMITS, PARSER_VERSION, parseCapturedImages, splitCapturedImagesBytes, uuidv7, verifyContentPath } from "@sroka/shared";
 import { describe, expect, it } from "vitest";
 import { makeApp } from "./app.ts";
 
@@ -47,6 +47,61 @@ describe("POST /v1/items", () => {
     expect((await call("POST", "/v1/items", bomb, enc)).status).toBe(413);
     const corrupt = new Uint8Array([0x1f, 0x8b, 8, 0, 1, 2, 3, 4]).buffer;
     expect((await call("POST", "/v1/items", corrupt, enc)).json).toMatchObject({ error: "invalid_request" });
+  });
+
+  describe("captured images", () => {
+    const b64 = (n: number) => btoa("A".repeat(n));
+    const img = (n: number, u = "https://img.example/a.png") => ({ urls: [u], contentType: "image/png", data: b64(n) });
+    const html = "<!doctype html><html><body><p>captured</p></body></html>";
+    const gunzip = async (obj: R2ObjectBody) => new Uint8Array(await new Response(obj.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+
+    it("rejects images without html", async () => {
+      const { call } = makeApp();
+      const r = await call("POST", "/v1/items", { url: "https://i.example/x", images: [img(10)] });
+      expect(r.status).toBe(400);
+      expect(r.json).toMatchObject({ error: "invalid_request", message: "images_without_html" });
+    });
+
+    it("rejects one image or all images over the limits", async () => {
+      const { call } = makeApp();
+      const one = await call("POST", "/v1/items", { url: "https://i.example/x", html, images: [img(LIMITS.maxCapturedImageBytes + 3)] });
+      expect(one.status).toBe(413);
+      const per = LIMITS.maxCapturedImageBytes;
+      const n = Math.ceil(LIMITS.maxCapturedImagesTotalBytes / per) + 1; // each within the per-image limit, sum over the total
+      const many = Array.from({ length: n }, (_, i) => img(per, `https://img.example/${i}.png`));
+      const all = await call("POST", "/v1/items", { url: "https://i.example/x", html, images: many });
+      expect(all.status).toBe(413);
+    });
+
+    it("stores the images block at the end of the raw object", async () => {
+      const { call, user, env } = makeApp();
+      const r = await call("POST", "/v1/items", { url: "https://i.example/y", html, images: [img(30), img(12, "https://img.example/b.png")] });
+      expect(r.status).toBe(202);
+      const obj = await env.CONTENT.get(`raw/${user}/${r.json.item.id}.html.gz`);
+      const { html: h, imagesJson } = splitCapturedImagesBytes(await gunzip(obj!));
+      expect(new TextDecoder().decode(h)).toBe(html);
+      const parsed = parseCapturedImages(imagesJson);
+      expect(parsed.map((i) => i.urls[0])).toEqual(["https://img.example/a.png", "https://img.example/b.png"]);
+      expect(parsed[0]!.data).toBe(b64(30));
+    });
+
+    it("leaves the raw html unchanged without images", async () => {
+      const { call, user, env } = makeApp();
+      const r = await call("POST", "/v1/items", { url: "https://i.example/z", html, images: [] });
+      const obj = await env.CONTENT.get(`raw/${user}/${r.json.item.id}.html.gz`);
+      expect(new TextDecoder().decode(await gunzip(obj!))).toBe(html);
+    });
+
+    it("accepts a body between 6 and 13 MiB", async () => {
+      const { call, user, env } = makeApp();
+      const imgs = [1, 2, 3].map((i) => img(1_700_000, `https://img.example/${i}.png`)); // ~6.8 MB of base64
+      const body = JSON.stringify({ url: "https://i.example/big", html, images: imgs });
+      expect(body.length).toBeGreaterThan(6 * 1024 * 1024);
+      expect(body.length).toBeLessThan(LIMITS.maxSaveBodyBytes);
+      const r = await call("POST", "/v1/items", body);
+      expect(r.status).toBe(202);
+      expect(await env.CONTENT.head(`raw/${user}/${r.json.item.id}.html.gz`)).not.toBeNull();
+    });
   });
 
   it("validates", async () => {

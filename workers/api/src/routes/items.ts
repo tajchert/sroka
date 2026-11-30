@@ -10,6 +10,8 @@ import {
   PDF_FILE,
   TagNames,
   UpdateItemRequest,
+  appendCapturedImages,
+  base64DecodedLength,
   buildContentUrls,
   cleanFileName,
   contentScope,
@@ -62,6 +64,17 @@ itemsRoutes.post("/", async (c) => {
   if (req.html !== undefined && new TextEncoder().encode(req.html).byteLength > LIMITS.maxHtmlBytes) {
     return apiError(c, 413, "payload_too_large");
   }
+  if (req.images !== undefined && req.html === undefined) return apiError(c, 400, "invalid_request", "images_without_html");
+  if (req.images) {
+    // Sizes come from the base64 length; the API never decodes the images.
+    let total = 0;
+    for (const img of req.images) {
+      const n = base64DecodedLength(img.data);
+      if (n > LIMITS.maxCapturedImageBytes) return apiError(c, 413, "payload_too_large");
+      total += n;
+    }
+    if (total > LIMITS.maxCapturedImagesTotalBytes) return apiError(c, 413, "payload_too_large");
+  }
   if (!tryNormalizeUrl(req.url)) return apiError(c, 400, "invalid_url");
 
   const userId = c.var.userId;
@@ -92,7 +105,7 @@ itemsRoutes.post("/", async (c) => {
 
   if (req.html !== undefined) {
     const rawKey = r2Keys.raw(userId, item.id);
-    await c.env.CONTENT.put(rawKey, await gzipText(req.html), {
+    await c.env.CONTENT.put(rawKey, await gzipText(appendCapturedImages(req.html, req.images ?? [])), {
       httpMetadata: { contentType: "text/html; charset=utf-8", contentEncoding: "gzip" },
     });
     const { job, item: after } = await stub.requestParseAndGet(item.id, { rawKey, force: true });

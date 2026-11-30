@@ -1,6 +1,6 @@
 import { PARSER_VERSION, readingMinutes } from "@sroka/shared";
 import { countWords, extractArticle, type ExtractOptions, type Extracted } from "./extract.ts";
-import { processImages, type ImageTransform } from "./images.ts";
+import { processImages, type CapturedImageLookup, type ImageTransform } from "./images.ts";
 import { buildArticleHtml, buildPackage } from "./package.ts";
 import type { SafeFetchOptions } from "./safe-fetch.ts";
 import { rewriteImages, sanitizeArticle } from "./sanitize.ts";
@@ -34,6 +34,8 @@ export interface BuildContentResult {
   packageBytes: number;
   /** Characters of extracted text (text.txt). */
   textChars: number;
+  /** Images whose bytes came from the capture because our own download failed. */
+  capturedImagesUsed: number;
 }
 
 export interface BuildContentOptions {
@@ -48,6 +50,8 @@ export interface BuildContentOptions {
   extractOptions?: ExtractOptions;
   /** Already extracted article (skips extractArticle; `extractOptions` then only sets minTextChars). */
   extracted?: Extracted;
+  /** Extension-captured image bytes, used only when downloading an image URL fails. */
+  captured?: CapturedImageLookup;
 }
 
 const enc = new TextEncoder();
@@ -59,7 +63,7 @@ export async function buildContent(o: BuildContentOptions): Promise<BuildContent
   if (!ex) return null;
   const san = sanitizeArticle(ex.contentHtml, o.url);
   const leadCandidates = [ex.leadImage, san.images[0]].filter((x): x is string => !!x);
-  const imgs = await processImages({ urls: san.images, leadCandidates, transform: o.transform, fetchOptions: o.fetchOptions });
+  const imgs = await processImages({ urls: san.images, leadCandidates, transform: o.transform, fetchOptions: o.fetchOptions, captured: o.captured });
   const bodyHtml = rewriteImages(san.html, (u) => imgs.byUrl.get(u)?.path ?? null);
 
   const text = ex.text;
@@ -104,5 +108,6 @@ export async function buildContent(o: BuildContentOptions): Promise<BuildContent
     leadImageKey: imgs.thumb ? "thumb.webp" : undefined,
     packageBytes: pkg.zip.byteLength,
     textChars: text.length,
+    capturedImagesUsed: imgs.capturedUsed,
   };
 }

@@ -421,6 +421,41 @@ describe("buildContent", () => {
     expect(Array.from(r.thumb!)).toEqual([1]);
   });
 
+  it("uses captured bytes only when the download fails", async () => {
+    const f = (async (u: string) =>
+      u.includes("wall")
+        ? new Response("<html>challenge</html>", { status: 403, headers: { "content-type": "text/html" } })
+        : u.includes("html")
+          ? new Response("<html>not an image</html>", { headers: { "content-type": "text/html" } })
+          : new Response(new Uint8Array([9]), { headers: { "content-type": "image/png" } })) as never;
+    const asked: string[] = [];
+    const captured = (u: string) => {
+      asked.push(u);
+      return u.includes("missing") ? null : { bytes: new Uint8Array([5]), contentType: "image/png" };
+    };
+    const tr = async (b: Uint8Array) => ({ bytes: new Uint8Array([b[0]!]), contentType: "image/webp" });
+    const urls = ["https://a.com/ok.png", "https://a.com/wall.png", "https://a.com/html.png", "https://a.com/wall-missing.png"];
+    const r = await processImages({ urls, leadCandidates: ["https://a.com/wall-og.png"], transform: tr, fetchOptions: { fetch: f }, captured, concurrency: 1 });
+    expect(Array.from(r.byUrl.get("https://a.com/ok.png")!.bytes)).toEqual([9]); // fetched, captured not consulted
+    expect(Array.from(r.byUrl.get("https://a.com/wall.png")!.bytes)).toEqual([5]);
+    expect(Array.from(r.byUrl.get("https://a.com/html.png")!.bytes)).toEqual([5]);
+    expect(r.byUrl.has("https://a.com/wall-missing.png")).toBe(false);
+    expect(asked).not.toContain("https://a.com/ok.png");
+    expect(Array.from(r.thumb!)).toEqual([5]); // lead-only candidate behind the wall
+    expect(r.capturedUsed).toBe(3);
+  });
+
+  it("buildContent passes captured through and reports capturedImagesUsed", async () => {
+    const f = (async () => new Response("denied", { status: 403, headers: { "content-type": "text/html" } })) as never;
+    const r = (await buildContent({
+      html: `<html><body><article><p>${para.repeat(10)}</p><p><img src="/a.png"></p></article></body></html>`,
+      url: "https://example.com/p", contentId: "0192f3c4-1111-7000-8000-000000000001", transform, fetchOptions: { fetch: f },
+      captured: (u) => (u === "https://example.com/a.png" ? { bytes: new Uint8Array([1, 2, 3]), contentType: "image/png" } : null),
+    }))!;
+    expect(r.files.filter((x) => x.path.startsWith("img/")).length).toBe(1);
+    expect(r.capturedImagesUsed).toBe(1);
+  });
+
   it("returns null when nothing is extractable", async () => {
     expect(await buildContent({ html: "<html><body></body></html>", url: "https://a.com/", contentId: "x", transform, fetchOptions: {} })).toBeNull();
   });

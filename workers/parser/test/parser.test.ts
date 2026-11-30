@@ -1,8 +1,9 @@
 import { env as rawEnv } from "cloudflare:workers";
-import { PARSER_VERSION, r2Keys, urlHash, normalizeUrl, ParseResultSchema, type ParseJob, type ParseResult } from "@sroka/shared";
+import { appendCapturedImages, type CapturedImage, PARSER_VERSION, r2Keys, urlHash, normalizeUrl, ParseResultSchema, type ParseJob, type ParseResult } from "@sroka/shared";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import { sweepOrphanedUserData } from "../src/gc.ts";
+import { capturedImageLookup } from "../src/process.ts";
 import type { ParserEnv } from "../src/env.ts";
 import { addUser, migrateD1 } from "./d1.ts";
 
@@ -149,6 +150,46 @@ describe("parser queue consumer", () => {
     expect(await base.CONTENT.head(r2Keys.contentDir(result.contentId!, "u1") + "article.html")).not.toBeNull();
     expect(await base.CONTENT.head(r2Keys.contentDir(result.contentId!) + "article.html")).toBeNull();
     expect((await base.DB.prepare("SELECT COUNT(*) AS n FROM content").first<{ n: number }>())!.n).toBe(0);
+  });
+
+  it("uses the capture's images block when image downloads hit a bot wall, and never extracts the block", async () => {
+    const b64 = (bytes: number[]) => btoa(String.fromCharCode(...bytes));
+    const images = [
+      { urls: ["https://example.com/a.png?w=2x", "https://example.com/a.png"], contentType: "image/png", data: b64([7, 7, 7]) },
+      { urls: ["https://example.com/lead.jpg"], contentType: "image/jpeg", data: b64([8, 8]) },
+    ] satisfies CapturedImage[];
+    const page = appendCapturedImages(PAGE, images);
+    const rawKey = r2Keys.raw("u1", ITEM);
+    await base.CONTENT.put(rawKey, await new Response(new Blob([page]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+    const wall = () => new Response("<html>Just a moment...</html>", { status: 403, headers: { "content-type": "text/html" } });
+    stubWeb({ "https://example.com/a.png": wall, "https://example.com/lead.jpg": wall });
+    const logs = vi.spyOn(console, "log");
+    await run([msg(job({ rawKey }))]);
+    const { result } = marked[0]!;
+    expect(result).toMatchObject({ status: "ok", contentPrivate: true, leadImageKey: "thumb.webp" });
+    expect(fetched).toContain("https://example.com/a.png"); // fetch first, captured bytes only after it failed
+    const dir = r2Keys.contentDir(result.contentId!, "u1");
+    const art = await (await base.CONTENT.get(dir + "article.html"))!.text();
+    const img = /<img src="(img\/[0-9a-f]{64}\.webp)"/.exec(art);
+    expect(img).not.toBeNull();
+    expect(await base.CONTENT.head(dir + img![1])).not.toBeNull();
+    const txt = await (await base.CONTENT.get(dir + "text.txt"))!.text();
+    for (const out of [art, txt]) {
+      expect(out).not.toContain("sroka-captured-images");
+      expect(out).not.toContain(images[0]!.data);
+    }
+    const line = logs.mock.calls.map((c) => String(c[0])).find((l) => l.includes('"event":"parse"'));
+    expect(JSON.parse(line!)).toMatchObject({ capturedImages: 2, capturedImagesUsed: 2, images: 1 });
+  });
+
+  it("capturedImageLookup decodes lazily and drops the base64 of every alias once used", () => {
+    const cap = capturedImageLookup(JSON.stringify([{ urls: ["https://a.com/x.png", "https://a.com/x@2x.png"], contentType: "image/png", data: btoa("\x01\x02") }, { bad: 1 }]))!;
+    expect(cap.count).toBe(1);
+    expect(cap.lookup("https://a.com/nope.png")).toBeNull();
+    expect(Array.from(cap.lookup("https://a.com/x@2x.png")!.bytes)).toEqual([1, 2]);
+    expect(cap.lookup("https://a.com/x.png")).toBeNull();
+    expect(capturedImageLookup(null)).toBeNull();
+    expect(capturedImageLookup("not json")).toBeNull();
   });
 
   it("reads X / Twitter posts from the JSON API (short post = ok, never the page or a render; captures too)", async () => {

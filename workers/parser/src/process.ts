@@ -11,6 +11,7 @@ import {
   FetchError,
   PARTIAL_BELOW_CHARS,
   type BotWall,
+  type CapturedImageLookup,
   type Extracted,
   type ExtractOptions,
   type ImageTransform,
@@ -26,7 +27,7 @@ import {
   linkedinDestination,
   tweetRef,
 } from "@sroka/extractor";
-import { displayDomain, hashId, PAYWALL_MAX_TEASER_CHARS, log, normalizeUrl, PARSER_VERSION, r2Keys, urlHash, uuidv7, type ParseJob, type ParseResult } from "@sroka/shared";
+import { decodeBase64, displayDomain, hashId, parseCapturedImages, splitCapturedImagesBytes, PAYWALL_MAX_TEASER_CHARS, log, normalizeUrl, PARSER_VERSION, r2Keys, urlHash, uuidv7, type ParseJob, type ParseResult } from "@sroka/shared";
 import type { ParserEnv } from "./env.ts";
 import { deletePrefix } from "./gc.ts";
 import { processFetchedPdf, processPdfJob } from "./pdf.ts";
@@ -34,7 +35,8 @@ import { hasWallMarker, renderEnabled, renderPage, setWallMarker, takeRenderBudg
 import { loadSiteRule, stripParams } from "./site-rules.ts";
 
 export const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const MAX_RAW_BYTES = 12 * 1024 * 1024;
+/** Gunzipped raw capture: HTML (≤ ~6 MiB) plus the captured-images block (≤ 5 MiB decoded, ~6.7 MiB base64). */
+const MAX_RAW_BYTES = 14 * 1024 * 1024;
 /**
  * A fetched PDF (D18): capped at the extraction cap (pdf.ts PDF_MAX_BYTES, 20 MiB; too_large above) so the isolate
  * never holds more than one extractable file, and more time than a page. Literal, not imported: pdf.ts imports this
@@ -84,6 +86,48 @@ export interface JobStats {
   errorDetail?: string;
   /** Domain of the destination a followed short link (lnkd.in) led to; unset when none was followed. */
   destDomain?: string;
+  /** Images the extension sent with a capture (valid entries of the raw object's images block). */
+  capturedImages?: number;
+  /** Stored images whose bytes came from that block because our own download failed. */
+  capturedImagesUsed?: number;
+}
+
+/**
+ * Lookup over a capture's images block: one shared entry per image, keyed by every `urls` alias. base64 is decoded
+ * only on lookup, and dropped (for all aliases) once the image was handed out, so each image is decoded at most once.
+ */
+export function capturedImageLookup(json: string | null): { lookup: CapturedImageLookup; count: number } | null {
+  const images = parseCapturedImages(json);
+  if (images.length === 0) return null;
+  const byUrl = new Map<string, { data: string | null; contentType: string }>();
+  for (const img of images) {
+    const entry: { data: string | null; contentType: string } = { data: img.data, contentType: img.contentType };
+    for (const u of img.urls) {
+      const key = urlKey(u);
+      if (key && !byUrl.has(key)) byUrl.set(key, entry);
+    }
+  }
+  const lookup: CapturedImageLookup = (url) => {
+    const key = urlKey(url);
+    const entry = key ? byUrl.get(key) : undefined;
+    if (!entry || entry.data === null) return null;
+    const data = entry.data;
+    entry.data = null;
+    try {
+      return { bytes: decodeBase64(data), contentType: entry.contentType };
+    } catch {
+      return null;
+    }
+  };
+  return { lookup, count: images.length };
+}
+
+function urlKey(u: string): string | null {
+  try {
+    return new URL(u).href;
+  } catch {
+    return null;
+  }
 }
 
 function hostOf(url: string): string {
@@ -337,6 +381,8 @@ export async function processJob(
   let html: string | null = null;
   let baseUrl = job.url;
   let fetchErr: FetchError | null = null;
+  // Extension-captured image bytes (rawKey jobs only), used by buildContent when our own image download fails.
+  let captured: CapturedImageLookup | undefined;
   try {
     if (apiArticle) {
       // nothing to fetch
@@ -348,15 +394,28 @@ export async function processJob(
         throw new TransientError(`r2 get: ${e}`);
       }
       if (!obj) return failedResult(job, "raw_missing");
-      let raw: Uint8Array;
-      try {
-        raw = await gunzip(obj.body);
-      } catch (e) {
-        if (e instanceof FetchError) throw e;
-        return failedResult(job, "raw_corrupt");
+      let imagesJson: string | null;
+      {
+        let raw: Uint8Array;
+        try {
+          raw = await gunzip(obj.body);
+        } catch (e) {
+          if (e instanceof FetchError) throw e;
+          return failedResult(job, "raw_corrupt");
+        }
+        // Split the images block off at byte level first: the HTML string never holds the base64, and the block never
+        // reaches extraction. `raw` goes out of scope with this block.
+        const split = splitCapturedImagesBytes(raw);
+        imagesJson = split.imagesJson;
+        // Captured HTML is stored as UTF-8 (JSON string); ignore the page's original <meta charset>.
+        html = decodeHtml(split.html, "text/html; charset=utf-8");
       }
-      // Captured HTML is stored as UTF-8 (JSON string); ignore the page's original <meta charset>.
-      html = decodeHtml(raw, "text/html; charset=utf-8");
+      const cap = capturedImageLookup(imagesJson);
+      imagesJson = null;
+      if (cap) {
+        captured = cap.lookup;
+        stats.capturedImages = cap.count;
+      }
     } else {
       const res = await pageFetch(pageUrl);
       if (res.kind === "pdf") return await fetchedPdf(res);
@@ -529,6 +588,7 @@ export async function processJob(
       contentId,
       transform: deps.transform ?? imagesTransform(env),
       fetchOptions,
+      captured,
     });
   } catch (e) {
     // deterministic parser crash (linkedom/Readability/fflate): retrying won't help
@@ -541,6 +601,7 @@ export async function processJob(
   stats.bytes = built.packageBytes;
   stats.images = built.files.filter((f) => f.path.startsWith("img/")).length;
   stats.textChars = built.textChars;
+  if (captured) stats.capturedImagesUsed = built.capturedImagesUsed;
   if (stillWanted && !(await stillWanted())) return null;
 
   // 3. write R2 (fresh contentId => write-once keys); meta.json last = cache-validity marker

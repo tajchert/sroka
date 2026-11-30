@@ -45,6 +45,8 @@ export async function reportParse(env: ParserEnv, r: AttemptReport): Promise<voi
     httpStatus: stats.httpStatus ?? null,
     bytes: stats.bytes ?? 0,
     images: stats.images ?? 0,
+    capturedImages: stats.capturedImages ?? 0,
+    capturedImagesUsed: stats.capturedImagesUsed ?? 0,
     cacheHit: stats.cacheHit ?? false,
     parserVersion: result.parserVersion,
     attempts: r.attempt,

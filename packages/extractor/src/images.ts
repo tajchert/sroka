@@ -1,4 +1,4 @@
-import { FetchError, safeFetch, type SafeFetchOptions } from "./safe-fetch.ts";
+import { safeFetch, type SafeFetchOptions } from "./safe-fetch.ts";
 
 export const MAX_IMAGES = 50;
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -28,7 +28,12 @@ export interface ProcessedImages {
   files: StoredImage[];
   /** thumbnail (webp, 400px) of the lead image, if it could be produced */
   thumb: Uint8Array | null;
+  /** How many downloads fell back to captured bytes (extension-supplied, see `ProcessImagesOptions.captured`). */
+  capturedUsed: number;
 }
+
+/** Bytes of an image the extension captured in the user's browser (null when none was captured for `url`). */
+export type CapturedImageLookup = (url: string) => { bytes: Uint8Array; contentType: string } | null;
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
@@ -36,6 +41,8 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 const EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp", "image/avif": "avif", "image/bmp": "bmp" };
+
+const mime = (contentType: string) => contentType.split(";")[0]!.trim().toLowerCase();
 
 export interface ProcessImagesOptions {
   urls: string[];
@@ -46,6 +53,8 @@ export interface ProcessImagesOptions {
   maxImages?: number;
   maxTotalBytes?: number;
   concurrency?: number;
+  /** Fallback used only when our own download of a URL fails (throws, non-image, or empty). */
+  captured?: CapturedImageLookup;
 }
 
 /**
@@ -62,6 +71,7 @@ export async function processImages(o: ProcessImagesOptions): Promise<ProcessedI
   let thumbFrom: string | null = null;
   let totalBytes = 0;
   let exhausted = false;
+  let capturedUsed = 0;
   const budget = o.maxTotalBytes ?? MAX_TOTAL_IMAGE_BYTES;
   const leadSet = new Set(o.leadCandidates);
 
@@ -70,7 +80,7 @@ export async function processImages(o: ProcessImagesOptions): Promise<ProcessedI
   const leadOnly = o.leadCandidates.filter((u) => !urls.includes(u)).slice(0, 1);
 
   const one = async (url: string, isLeadOnly: boolean) => {
-    let res: { bytes: Uint8Array; contentType: string } | null;
+    let res: { bytes: Uint8Array; contentType: string } | null = null;
     try {
       res = await safeFetch(url, {
         ...o.fetchOptions,
@@ -79,12 +89,25 @@ export async function processImages(o: ProcessImagesOptions): Promise<ProcessedI
         timeoutMs: o.fetchOptions.timeoutMs ?? 15_000,
         accept: "image/avif,image/webp,image/*;q=0.8",
       });
-    } catch (e) {
-      if (e instanceof FetchError) return;
-      return;
+    } catch {
+      /* FetchError or network failure: fall back to captured bytes below */
     }
-    if (res.bytes.byteLength === 0) return;
-    const ctype = res.contentType.split(";")[0]!.trim().toLowerCase();
+    if (res && (res.bytes.byteLength === 0 || !mime(res.contentType).startsWith("image/"))) res = null;
+    if (!res && o.captured) {
+      // Our download failed (e.g. a bot wall answering 403 HTML): use the bytes the extension captured, if any.
+      let c: { bytes: Uint8Array; contentType: string } | null = null;
+      try {
+        c = o.captured(url);
+      } catch {
+        c = null;
+      }
+      if (c && c.bytes.byteLength > 0) {
+        res = c;
+        capturedUsed++;
+      }
+    }
+    if (!res) return;
+    const ctype = mime(res.contentType);
 
     // Thumbnail from the best available lead candidate (earlier candidate wins).
     if (leadSet.has(url)) {
@@ -138,5 +161,5 @@ export async function processImages(o: ProcessImagesOptions): Promise<ProcessedI
     }
   });
   await Promise.all(workers);
-  return { byUrl, files: [...files.values()], thumb };
+  return { byUrl, files: [...files.values()], thumb, capturedUsed };
 }

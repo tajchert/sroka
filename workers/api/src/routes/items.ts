@@ -10,7 +10,7 @@ import {
   PDF_FILE,
   TagNames,
   UpdateItemRequest,
-  appendCapturedImages,
+  capturedImagesBlockParts,
   base64DecodedLength,
   buildContentUrls,
   cleanFileName,
@@ -37,6 +37,25 @@ import {
 } from "../do/route-helpers.ts";
 
 export const itemsRoutes = new Hono<LibraryAppEnv>();
+
+/** gzip of html + images block, written chunk by chunk (no concatenated string of the multi-MB block). */
+async function gzipRaw(html: string, images: NonNullable<CreateItemRequest["images"]>): Promise<ArrayBuffer> {
+  if (images.length === 0) return gzipText(html);
+  const cs = new CompressionStream("gzip");
+  const out = new Response(cs.readable).arrayBuffer();
+  const w = cs.writable.getWriter();
+  const enc = new TextEncoder();
+  try {
+    await w.write(enc.encode(html));
+    for (const part of capturedImagesBlockParts(images)) await w.write(enc.encode(part));
+    await w.close();
+  } catch (e) {
+    await w.abort(e).catch(() => {});
+    await out.catch(() => {});
+    throw e;
+  }
+  return out;
+}
 
 // 5.1 quick save
 itemsRoutes.post("/", async (c) => {
@@ -105,7 +124,7 @@ itemsRoutes.post("/", async (c) => {
 
   if (req.html !== undefined) {
     const rawKey = r2Keys.raw(userId, item.id);
-    await c.env.CONTENT.put(rawKey, await gzipText(appendCapturedImages(req.html, req.images ?? [])), {
+    await c.env.CONTENT.put(rawKey, await gzipRaw(req.html, req.images ?? []), {
       httpMetadata: { contentType: "text/html; charset=utf-8", contentEncoding: "gzip" },
     });
     const { job, item: after } = await stub.requestParseAndGet(item.id, { rawKey, force: true });

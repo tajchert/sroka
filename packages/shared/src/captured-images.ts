@@ -19,6 +19,18 @@ export function appendCapturedImages(html: string, images: readonly CapturedImag
   return `${html}${OPEN}${JSON.stringify(images).replace(/</g, "\\u003c")}${CLOSE}`;
 }
 
+/**
+ * The suffix `appendCapturedImages` adds, as separate strings (open tag, one JSON per image with commas and brackets,
+ * close tag) whose join equals it, so a writer can stream them without one big concatenated string. Empty when no images.
+ */
+export function capturedImagesBlockParts(images: readonly CapturedImage[]): string[] {
+  if (images.length === 0) return [];
+  const parts = [`${OPEN}[`];
+  images.forEach((img, i) => parts.push((i ? "," : "") + JSON.stringify(img).replace(/</g, "\\u003c")));
+  parts.push(`]${CLOSE}`);
+  return parts;
+}
+
 function endsWith(bytes: Uint8Array, end: number, tail: Uint8Array): boolean {
   if (end < tail.length) return false;
   for (let i = 0; i < tail.length; i++) if (bytes[end - tail.length + i] !== tail[i]) return false;

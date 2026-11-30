@@ -3,6 +3,7 @@ import {
   appendCapturedImages,
   base64DecodedLength,
   CAPTURED_IMAGES_ID,
+  capturedImagesBlockParts,
   decodeBase64,
   parseCapturedImages,
   splitCapturedImagesBytes,
@@ -25,6 +26,13 @@ describe("captured images block", () => {
   it("escapes < so the JSON cannot close the script", () => {
     const out = appendCapturedImages("<p>x</p>", [img]);
     expect(out.slice(out.indexOf(CAPTURED_IMAGES_ID))).not.toMatch(/<b>/);
+  });
+
+  it("block parts join to the appended suffix", () => {
+    const imgs = [img, { ...img, data: "AAAA" }];
+    const html = "<p>é</p>";
+    expect(html + capturedImagesBlockParts(imgs).join("")).toBe(appendCapturedImages(html, imgs));
+    expect(capturedImagesBlockParts([])).toEqual([]);
   });
 
   it("appends nothing for no images", () => {

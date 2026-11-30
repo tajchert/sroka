@@ -10,6 +10,7 @@ Popup (sign-in email → 6-box code, saving → saved (one screen, crossfade; he
 ## Key files
 - Popup implements Claude Design "Sroka Popup"/"Sroka Extension" (340px; light by default, dark under `prefers-color-scheme: dark`, tokens at the top of the CSS): `entrypoints/popup/App.tsx` + `assets/popup.css`. Options page uses `assets/tailwind.css` (light/dark). Brand mark + glyph in `components/Mark.tsx`.
 - `wxt.config.ts` (manifest, permissions, dev host permission for localhost:8787), `entrypoints/background.ts`, `entrypoints/popup/*`, `entrypoints/options/*`, `assets/tailwind.css`.
+- `lib/capture-images.ts` — in-page same-origin article image fetch sent with an html capture (D19; caps inlined, unit test checks them against `LIMITS`).
 
 Re-save with extension (web reader "Preview only" banner → `lib/resave.ts`, wired in `entrypoints/background.ts`):
 - Channel: manifest `externally_connectable.matches` = `https://sroka.app/*` (+ `http://localhost/*`, any port, in non-store builds; `SROKA_STORE_BUILD` drops it). No permission warning, no host permission, no content script. `chrome.runtime.onMessageExternal` re-checks `sender.origin` (fallback `sender.url`) against the manifest's own `matches`.

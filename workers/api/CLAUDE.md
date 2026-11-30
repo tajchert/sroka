@@ -29,6 +29,7 @@ signed content route on the `CONTENT_ORIGIN` host, static web assets (`../../app
 
 ## Key files
 - `wrangler.jsonc` — bindings DB (D1 sroka, real id; local dev uses local state), CONTENT (R2), CONFIG (KV sroka-config), LIBRARY (DO + migration v1), PARSE_QUEUE, EMAIL, IMAGES, ASSETS, vars; routes sroka.app / api.sroka.app / c.sroka.app.
+- `src/routes/items.ts` — `POST /v1/items` also takes `images` with a capture (D19): size checks from base64 length, block appended to the raw object.
 - `src/env.ts` — hand-written `Env` (we use `@cloudflare/workers-types`, not `wrangler types`). Keep in sync with wrangler.jsonc.
 - `src/index.ts` — Hono app (content-host branch, CORS, Better Auth, `/v1` routes, asset/SPA fallback), `export { LibraryDO }`.
 - `src/library-do.ts` — DO RPC surface; logic in `src/do/` (`schema.ts` migrations via `_schema` table, `store.ts` applyOps/LWW/pull/list, `rest.ts`, `sign.ts`).

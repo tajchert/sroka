@@ -21,6 +21,7 @@
 | Browser Run fallback + site rules + parse attempts (parser side of D10) | done (deployed) | feat/render-rules — `BROWSER` binding + budgets (`render_budget`), bot-wall detection, KV site rules (60 s cache), `parse_attempts` rows + extended `parse` metric/log, weekly purge; migration 0003_parse_attempts. Rollout: workers/parser/CLAUDE.md "Browser Run + site rules". Admin API/UI: separate branch |
 | Android app (`apps/android`) | done (branch feat/android) | Native Kotlin/Compose client: Room v1 + FTS4 local library, pending-ops outbox + push/pull sync (410 resync), offline article packages via WorkManager with progress, share target, WebView reader, settings. Ledger `apps/android/docs/LEDGER.md`. Open: device e2e vs local stack, review pass, branding |
 | Store upload automation | done (keys not yet created) | `scripts/release/{android,ios,extension}.sh` + `docs/releasing.md`; Play API edits (no deps), altool + ASC key, `wxt submit` CWS API v2 service account; production promotion stays manual |
+| Captured article images (D19) | done (unreleased) | 67bfbb7 contract, be49265 API, de3348d parser, 3f84815 extension (same-origin image bytes with a capture; parser falls back to them when its download fails). Rollout: parser → API → extension |
 
 ## Open items
 - Shared-content GC deployed 2026-10-15 (migration 0002 applied, backfill started via gc_state). The Sunday cron re-emits refs and sets gc_backfill_done; verify afterwards: `select * from gc_state; select count(*) from content_refs;`

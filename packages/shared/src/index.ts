@@ -13,3 +13,4 @@ export * from "./metrics.ts";
 export * from "./site-rules.ts";
 export * from "./paywall.ts";
 export * from "./vocab.ts";
+export * from "./captured-images.ts";

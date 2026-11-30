@@ -15,8 +15,12 @@ export const LIMITS = {
   maxSearchLength: 200,
   /** Rendered HTML sent with POST /v1/items (UTF-8 bytes of the string). */
   maxHtmlBytes: 5 * 1024 * 1024,
-  /** Max request body for POST /v1/items (JSON incl. html). */
-  maxSaveBodyBytes: 6 * 1024 * 1024,
+  /** Max request body for POST /v1/items (JSON incl. html and base64 `images`). */
+  maxSaveBodyBytes: 13 * 1024 * 1024,
+  /** Captured images sent with a capture (POST /v1/items `images`): count, one image and all images (decoded bytes). */
+  maxCapturedImages: 12,
+  maxCapturedImageBytes: 2 * 1024 * 1024,
+  maxCapturedImagesTotalBytes: 5 * 1024 * 1024,
   /** POST /v1/items/pdf body (one PDF file). */
   maxPdfBytes: 50 * 1024 * 1024,
   /** Sum of fileSize over a user's live PDF items; an upload beyond it → 409 storage_full. */

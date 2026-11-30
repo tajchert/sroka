@@ -62,6 +62,19 @@ export function toApiError(err: z.ZodError): ApiError {
 
 // ---------- items ----------
 
+/** Content types accepted for a captured image (no SVG). */
+export const CapturedImageType = z.enum(["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/bmp"]);
+
+/** One image of a captured page (POST /v1/items `images`; stored with the raw capture, see captured-images.ts). */
+export const CapturedImage = z.object({
+  /** Every absolute URL the image appears under in the captured HTML (src, currentSrc, srcset/picture/data-src candidates). */
+  urls: z.array(HttpUrl).min(1).max(10),
+  contentType: CapturedImageType,
+  /** Standard base64 of the bytes (no data: prefix). */
+  data: z.string().min(1).regex(/^[A-Za-z0-9+/]+={0,2}$/, "invalid_base64"),
+});
+export type CapturedImage = z.infer<typeof CapturedImage>;
+
 /** POST /v1/items */
 export const CreateItemRequest = z.object({
   url: HttpUrl,
@@ -72,6 +85,11 @@ export const CreateItemRequest = z.object({
    * ≤ LIMITS.maxHtmlBytes UTF-8 bytes (server → 413 payload_too_large). Presence → private content.
    */
   html: z.string().optional(),
+  /**
+   * Images of the captured page fetched by the client (same-origin, past bot walls), only together with `html`.
+   * Server: without `html` → 400; one over LIMITS.maxCapturedImageBytes or all over maxCapturedImagesTotalBytes → 413.
+   */
+  images: z.array(CapturedImage).max(LIMITS.maxCapturedImages).optional(),
   source: ItemSource.optional(),
 });
 export type CreateItemRequest = z.infer<typeof CreateItemRequest>;

@@ -92,16 +92,33 @@ export interface JobStats {
   capturedImagesUsed?: number;
 }
 
+interface CapturedEntry {
+  /** base64 until the first lookup decodes it (then null). */
+  data: string | null;
+  /** Decoded bytes, shared by every alias after the first lookup (null before it, or when decoding failed). */
+  bytes: Uint8Array | null;
+  contentType: string;
+}
+
+export interface CapturedImages {
+  lookup: CapturedImageLookup;
+  /** Valid images in the block. */
+  count: number;
+  /** Drops every entry (called once buildContent is done, before packaging results are written to R2). */
+  clear: () => void;
+}
+
 /**
  * Lookup over a capture's images block: one shared entry per image, keyed by every `urls` alias. base64 is decoded
- * only on lookup, and dropped (for all aliases) once the image was handed out, so each image is decoded at most once.
+ * on the first lookup of any alias and then dropped; later lookups (any alias) get the same decoded bytes, so an
+ * og:image alias used for the thumbnail does not starve the article image.
  */
-export function capturedImageLookup(json: string | null): { lookup: CapturedImageLookup; count: number } | null {
+export function capturedImageLookup(json: string | null): CapturedImages | null {
   const images = parseCapturedImages(json);
   if (images.length === 0) return null;
-  const byUrl = new Map<string, { data: string | null; contentType: string }>();
+  const byUrl = new Map<string, CapturedEntry>();
   for (const img of images) {
-    const entry: { data: string | null; contentType: string } = { data: img.data, contentType: img.contentType };
+    const entry: CapturedEntry = { data: img.data, bytes: null, contentType: img.contentType };
     for (const u of img.urls) {
       const key = urlKey(u);
       if (key && !byUrl.has(key)) byUrl.set(key, entry);
@@ -110,16 +127,37 @@ export function capturedImageLookup(json: string | null): { lookup: CapturedImag
   const lookup: CapturedImageLookup = (url) => {
     const key = urlKey(url);
     const entry = key ? byUrl.get(key) : undefined;
-    if (!entry || entry.data === null) return null;
-    const data = entry.data;
-    entry.data = null;
-    try {
-      return { bytes: decodeBase64(data), contentType: entry.contentType };
-    } catch {
-      return null;
+    if (!entry) return null;
+    if (entry.data !== null) {
+      const data = entry.data;
+      entry.data = null;
+      try {
+        entry.bytes = decodeBase64(data);
+      } catch {
+        entry.bytes = null;
+      }
     }
+    return entry.bytes ? { bytes: entry.bytes, contentType: entry.contentType } : null;
   };
-  return { lookup, count: images.length };
+  return { lookup, count: images.length, clear: () => byUrl.clear() };
+}
+
+/**
+ * Raw capture → HTML string + the images block's JSON. The gunzipped buffer lives only inside this function: the
+ * block is split off at byte level before decoding, so the HTML string never holds the base64 and the block never
+ * reaches extraction. Rethrows FetchError (too_large); any other failure means a corrupt object.
+ */
+async function readRawCapture(body: ReadableStream<Uint8Array>): Promise<{ html: string; imagesJson: string | null } | "corrupt"> {
+  let raw: Uint8Array;
+  try {
+    raw = await gunzip(body);
+  } catch (e) {
+    if (e instanceof FetchError) throw e;
+    return "corrupt";
+  }
+  const split = splitCapturedImagesBytes(raw);
+  // Captured HTML is stored as UTF-8 (JSON string); ignore the page's original <meta charset>.
+  return { html: decodeHtml(split.html, "text/html; charset=utf-8"), imagesJson: split.imagesJson };
 }
 
 function urlKey(u: string): string | null {
@@ -382,7 +420,7 @@ export async function processJob(
   let baseUrl = job.url;
   let fetchErr: FetchError | null = null;
   // Extension-captured image bytes (rawKey jobs only), used by buildContent when our own image download fails.
-  let captured: CapturedImageLookup | undefined;
+  let capturedImages: CapturedImages | null = null;
   try {
     if (apiArticle) {
       // nothing to fetch
@@ -394,28 +432,11 @@ export async function processJob(
         throw new TransientError(`r2 get: ${e}`);
       }
       if (!obj) return failedResult(job, "raw_missing");
-      let imagesJson: string | null;
-      {
-        let raw: Uint8Array;
-        try {
-          raw = await gunzip(obj.body);
-        } catch (e) {
-          if (e instanceof FetchError) throw e;
-          return failedResult(job, "raw_corrupt");
-        }
-        // Split the images block off at byte level first: the HTML string never holds the base64, and the block never
-        // reaches extraction. `raw` goes out of scope with this block.
-        const split = splitCapturedImagesBytes(raw);
-        imagesJson = split.imagesJson;
-        // Captured HTML is stored as UTF-8 (JSON string); ignore the page's original <meta charset>.
-        html = decodeHtml(split.html, "text/html; charset=utf-8");
-      }
-      const cap = capturedImageLookup(imagesJson);
-      imagesJson = null;
-      if (cap) {
-        captured = cap.lookup;
-        stats.capturedImages = cap.count;
-      }
+      const capture = await readRawCapture(obj.body);
+      if (capture === "corrupt") return failedResult(job, "raw_corrupt");
+      html = capture.html;
+      capturedImages = capturedImageLookup(capture.imagesJson);
+      if (capturedImages) stats.capturedImages = capturedImages.count;
     } else {
       const res = await pageFetch(pageUrl);
       if (res.kind === "pdf") return await fetchedPdf(res);
@@ -588,20 +609,25 @@ export async function processJob(
       contentId,
       transform: deps.transform ?? imagesTransform(env),
       fetchOptions,
-      captured,
+      captured: capturedImages?.lookup,
     });
   } catch (e) {
     // deterministic parser crash (linkedom/Readability/fflate): retrying won't help
     log.warnException("buildContent threw", e, { event: "build_content_failed", itemId: job.itemId });
     return failedResult(job, "extract_failed");
+  } finally {
+    // Only the images step needs them: don't hold the captured bytes through the R2 writes.
+    capturedImages?.clear();
   }
+  const fromCapture = !!capturedImages;
+  capturedImages = null;
   if (!built) return failedResult(job, "extract_failed");
 
   stats.cacheHit = false;
   stats.bytes = built.packageBytes;
   stats.images = built.files.filter((f) => f.path.startsWith("img/")).length;
   stats.textChars = built.textChars;
-  if (captured) stats.capturedImagesUsed = built.capturedImagesUsed;
+  if (fromCapture) stats.capturedImagesUsed = built.capturedImagesUsed;
   if (stillWanted && !(await stillWanted())) return null;
 
   // 3. write R2 (fresh contentId => write-once keys); meta.json last = cache-validity marker

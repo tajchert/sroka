@@ -28,11 +28,14 @@ export interface ProcessedImages {
   files: StoredImage[];
   /** thumbnail (webp, 400px) of the lead image, if it could be produced */
   thumb: Uint8Array | null;
-  /** How many downloads fell back to captured bytes (extension-supplied, see `ProcessImagesOptions.captured`). */
+  /** How many distinct captured images were used after a failed download (see `ProcessImagesOptions.captured`). */
   capturedUsed: number;
 }
 
-/** Bytes of an image the extension captured in the user's browser (null when none was captured for `url`). */
+/**
+ * Bytes of an image the extension captured in the user's browser (null when none was captured for `url`).
+ * Aliases of one image may return the same `bytes` object; it is counted once.
+ */
 export type CapturedImageLookup = (url: string) => { bytes: Uint8Array; contentType: string } | null;
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -71,7 +74,8 @@ export async function processImages(o: ProcessImagesOptions): Promise<ProcessedI
   let thumbFrom: string | null = null;
   let totalBytes = 0;
   let exhausted = false;
-  let capturedUsed = 0;
+  // Captured images handed out, by identity: a lookup may return the same bytes for several aliases (count once).
+  const capturedUsed = new Set<Uint8Array>();
   const budget = o.maxTotalBytes ?? MAX_TOTAL_IMAGE_BYTES;
   const leadSet = new Set(o.leadCandidates);
 
@@ -103,7 +107,7 @@ export async function processImages(o: ProcessImagesOptions): Promise<ProcessedI
       }
       if (c && c.bytes.byteLength > 0) {
         res = c;
-        capturedUsed++;
+        capturedUsed.add(c.bytes);
       }
     }
     if (!res) return;
@@ -161,5 +165,5 @@ export async function processImages(o: ProcessImagesOptions): Promise<ProcessedI
     }
   });
   await Promise.all(workers);
-  return { byUrl, files: [...files.values()], thumb, capturedUsed };
+  return { byUrl, files: [...files.values()], thumb, capturedUsed: capturedUsed.size };
 }

@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import worker from "../src/index.ts";
 import { sweepOrphanedUserData } from "../src/gc.ts";
 import { capturedImageLookup } from "../src/process.ts";
+import { processImages } from "@sroka/extractor";
 import type { ParserEnv } from "../src/env.ts";
 import { addUser, migrateD1 } from "./d1.ts";
 
@@ -182,14 +183,34 @@ describe("parser queue consumer", () => {
     expect(JSON.parse(line!)).toMatchObject({ capturedImages: 2, capturedImagesUsed: 2, images: 1 });
   });
 
-  it("capturedImageLookup decodes lazily and drops the base64 of every alias once used", () => {
+  it("capturedImageLookup decodes once and shares the bytes across aliases", () => {
     const cap = capturedImageLookup(JSON.stringify([{ urls: ["https://a.com/x.png", "https://a.com/x@2x.png"], contentType: "image/png", data: btoa("\x01\x02") }, { bad: 1 }]))!;
     expect(cap.count).toBe(1);
     expect(cap.lookup("https://a.com/nope.png")).toBeNull();
-    expect(Array.from(cap.lookup("https://a.com/x@2x.png")!.bytes)).toEqual([1, 2]);
+    const first = cap.lookup("https://a.com/x@2x.png")!.bytes;
+    expect(Array.from(first)).toEqual([1, 2]);
+    expect(cap.lookup("https://a.com/x.png")!.bytes).toBe(first);
+    cap.clear();
     expect(cap.lookup("https://a.com/x.png")).toBeNull();
     expect(capturedImageLookup(null)).toBeNull();
     expect(capturedImageLookup("not json")).toBeNull();
+  });
+
+  it("an og:image alias resolving first (thumbnail) does not starve the article image", async () => {
+    // WordPress: <img src="a-1024.png" srcset="a.png 1920w">, og:image = a.png (lead-only candidate).
+    const cap = capturedImageLookup(
+      JSON.stringify([{ urls: ["https://a.com/a-1024.png", "https://a.com/a.png"], contentType: "image/png", data: btoa("\x07\x07") }]),
+    )!;
+    const f = (async (u: string) => {
+      if (u.endsWith("a-1024.png")) await new Promise((r) => setTimeout(r, 30)); // article image fails last
+      return new Response("<html>Just a moment...</html>", { status: 403, headers: { "content-type": "text/html" } });
+    }) as never;
+    const tr = async (b: Uint8Array) => ({ bytes: new Uint8Array(b), contentType: "image/webp" });
+    const r = await processImages({ urls: ["https://a.com/a-1024.png"], leadCandidates: ["https://a.com/a.png"], transform: tr, fetchOptions: { fetch: f }, captured: cap.lookup, concurrency: 2 });
+    expect(r.thumb).not.toBeNull();
+    expect(r.files).toHaveLength(1);
+    expect(r.byUrl.has("https://a.com/a-1024.png")).toBe(true);
+    expect(r.capturedUsed).toBe(1);
   });
 
   it("reads X / Twitter posts from the JSON API (short post = ok, never the page or a render; captures too)", async () => {

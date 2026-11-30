@@ -1,5 +1,7 @@
 import { alwaysCapture, detectPaywall, LIMITS, type Item } from "@sroka/shared";
 import { ApiFailure, saveItem, type SaveBody } from "./api.ts";
+import type { CapturedImage } from "@sroka/shared";
+import { pageImagesForCapture } from "./capture-images.ts";
 import { ext } from "./chrome.ts";
 import { markSavedOnce } from "./consent.ts";
 import { enqueue, QueueFullError } from "./queue.ts";
@@ -91,6 +93,16 @@ export async function captureHtml(tabId: number): Promise<string | null> {
   }
 }
 
+/** Same-origin article images of a tab (bytes, for walled image hosts); [] on any failure, never throws. */
+export async function captureImages(tabId: number): Promise<CapturedImage[]> {
+  try {
+    const [r] = await ext().scripting.executeScript({ target: { tabId }, func: pageImagesForCapture });
+    return Array.isArray(r?.result) ? (r!.result as CapturedImage[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Save with queue fallback. Never throws. */
 export async function saveWithFallback(body: SaveBody): Promise<SaveResult> {
   try {
@@ -100,6 +112,7 @@ export async function saveWithFallback(body: SaveBody): Promise<SaveResult> {
     return { ok: true, item: r.item, created: r.created };
   } catch (e) {
     if (e instanceof ApiFailure) {
+      if (e.status === 413 && body.images) return saveWithFallback({ ...body, images: undefined });
       if (e.status === 413 && body.html) return saveWithFallback({ ...body, html: undefined });
       if (e.status === 400 && e.code !== "invalid_url" && body.title) return saveWithFallback({ ...body, title: undefined });
       if (e.unauthorized || e.retryable) {
@@ -131,7 +144,8 @@ export async function saveTab(tab: { id?: number; url?: string; title?: string }
   if (opts.forceCapture) {
     const html = tab.id != null ? await captureHtml(tab.id) : null;
     if (!html) return { ok: false, queued: false, reason: "error", message: "This page can't be saved." };
-    return saveWithFallback({ url: tab.url, title: tab.title?.trim().slice(0, LIMITS.maxTitleLength) || undefined, source: "extension", html });
+    const images = await captureImages(tab.id!);
+    return saveWithFallback({ url: tab.url, title: tab.title?.trim().slice(0, LIMITS.maxTitleLength) || undefined, source: "extension", html, ...(images.length ? { images } : {}) });
   }
   const s = await getSettings();
   // Send the rendered page (default on): the tab has what the user's subscription unlocks and gets past bot walls
@@ -139,7 +153,15 @@ export async function saveTab(tab: { id?: number; url?: string; title?: string }
   // The parser falls back to a server fetch when the capture yields little text (api.md §9).
   const page = tab.id != null ? await captureHtml(tab.id) : null;
   const html = page && (s.captureHtml || alwaysCapture(tab.url) || detectPaywall(page)) ? page : null;
-  return saveWithFallback({ url: tab.url, title: tab.title?.trim().slice(0, LIMITS.maxTitleLength) || undefined, source: "extension", ...(html ? { html } : {}) });
+  // Images only travel with the html (the API refuses them otherwise); a failure here loses only the images.
+  const images = html && tab.id != null ? await captureImages(tab.id) : [];
+  return saveWithFallback({
+    url: tab.url,
+    title: tab.title?.trim().slice(0, LIMITS.maxTitleLength) || undefined,
+    source: "extension",
+    ...(html ? { html } : {}),
+    ...(images.length ? { images } : {}),
+  });
 }
 
 export const saveLink = (url: string, title?: string): Promise<SaveResult> =>

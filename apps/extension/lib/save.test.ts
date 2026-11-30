@@ -80,3 +80,48 @@ describe("saveTab forceCapture (re-save)", () => {
     expect(bodies).toHaveLength(0);
   });
 });
+
+describe("saveTab images", () => {
+  const imgs = [{ urls: ["https://blog.example/a.png"], contentType: "image/png", data: "AAAA" }];
+  const html = "<html><body><p>x</p></body></html>";
+  const pageAndImages = () =>
+    c.scripting.executeScript.mockImplementation((async (inj: { func: { name: string } }) => [
+      { result: inj.func.name === "pageImagesForCapture" ? imgs : html },
+    ]) as never);
+
+  it("sends images with the html", async () => {
+    await setSettings({ captureHtml: true });
+    pageAndImages();
+    await saveTab(tab);
+    expect(bodies[0]).toMatchObject({ images: imgs });
+  });
+  it("never sends images without html", async () => {
+    pageAndImages();
+    await saveTab(tab); // capture off, free page: URL only
+    expect(bodies[0]).not.toHaveProperty("html");
+    expect(bodies[0]).not.toHaveProperty("images");
+  });
+  it("an image capture failure keeps the html", async () => {
+    await setSettings({ captureHtml: true });
+    c.scripting.executeScript.mockImplementation((async (inj: { func: { name: string } }) => {
+      if (inj.func.name === "pageImagesForCapture") throw new Error("blocked");
+      return [{ result: html }];
+    }) as never);
+    await saveTab(tab);
+    expect(bodies[0]).toHaveProperty("html");
+    expect(bodies[0]).not.toHaveProperty("images");
+  });
+  it("413 retries without images first, then without html", async () => {
+    await setSettings({ captureHtml: true });
+    pageAndImages();
+    vi.mocked(globalThis.fetch).mockRestore();
+    const seen: Record<string, unknown>[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((async (_u: string, init?: RequestInit) => {
+      const b = await requestJson(init);
+      seen.push(b);
+      return b.images || b.html ? jsonRes(413, { error: "payload_too_large" }) : jsonRes(202, { item: { id: "i1" }, created: true });
+    }) as never);
+    expect((await saveTab(tab)).ok).toBe(true);
+    expect(seen.map((b) => [!!b.html, !!b.images])).toEqual([[true, true], [true, false], [false, false]]);
+  });
+});

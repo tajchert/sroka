@@ -137,6 +137,14 @@ describe("review fixes", () => {
     expect(q[0]!.body.html).toBeUndefined();
   });
 
+  it("never stores captured images", async () => {
+    const images = [{ urls: ["https://a.com/i.png"], contentType: "image/png" as const, data: "AAAA" }];
+    await enqueue({ url: "https://a.com/", html: "<p>x</p>", images });
+    const q = await readQueue();
+    expect(q[0]!.body.html).toBe("<p>x</p>");
+    expect(q[0]!.body).not.toHaveProperty("images");
+  });
+
   it("caps total queued html in bytes", async () => {
     const big = "é".repeat(400_000); // 800 KB
     for (let i = 0; i < 7; i++) await enqueue({ url: `https://a.com/${i}`, html: big });

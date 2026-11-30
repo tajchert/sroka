@@ -96,7 +96,7 @@ async function json<T>(path: string, opts?: FetchOpts): Promise<T> {
   }
 }
 
-export type SaveBody = Pick<CreateItemRequest, "url" | "title" | "html" | "source" | "tags">;
+export type SaveBody = Pick<CreateItemRequest, "url" | "title" | "html" | "images" | "source" | "tags">;
 
 /** Captured pages are sent gzipped (HTML compresses ~5-10x). */
 export const saveItem = (body: SaveBody) => json<CreateItemResponse>("/v1/items", { method: "POST", body, gzip: !!body.html });

@@ -95,9 +95,10 @@ async function recordFailed(url: string, reason: string, now: number) {
 
 function stripHtml(q: QueueEntry[]): QueueEntry[] {
   return q.map((e) => {
-    if (!e.body.html) return e;
+    if (!e.body.html && !e.body.images) return e;
     const body = { ...e.body };
     delete body.html;
+    delete body.images;
     return { ...e, body };
   });
 }
@@ -134,6 +135,7 @@ export function enqueue(body: SaveBody, now = Date.now()): Promise<QueueEntry> {
       throw new QueueFullError();
     }
     const b = { ...body };
+    delete b.images; // image bytes are never stored (storage.local is small); the retry saves the page without them
     if (b.html) {
       const size = byteLen(b.html);
       const used = q.reduce((n, e) => n + (e.body.html ? byteLen(e.body.html) : 0), 0);
@@ -176,8 +178,9 @@ export function processQueue(now = Date.now()): Promise<{ sent: number; remainin
           log.warn("queued save failed unexpectedly", { event: "ext_queue_unexpected", name: err instanceof Error ? err.name : "unknown" });
         }
         if (failure.unauthorized) break; // never drop; wait for sign-in
-        if (failure.status === 413 && e.body.html) {
+        if (failure.status === 413 && (e.body.html || e.body.images)) {
           e.body = { ...e.body };
+          delete e.body.images;
           delete e.body.html; // fall back to URL-only save
           e.nextAt = now;
           continue;

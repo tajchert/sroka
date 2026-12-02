@@ -34,4 +34,7 @@ export interface ParserEnv {
   /** Daily render caps (D1 `render_budget`); defaults 30 / 500. */
   BROWSER_RENDER_DAILY_PER_USER?: string;
   BROWSER_RENDER_DAILY_GLOBAL?: string;
+  /** Images transform caps (D1 `render_budget`, images-budget.ts); defaults 300 per user/day, 4000 global/month. */
+  IMAGES_DAILY_PER_USER?: string;
+  IMAGES_MONTHLY_GLOBAL?: string;
 }

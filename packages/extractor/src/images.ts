@@ -136,7 +136,9 @@ export async function processImages(o: ProcessImagesOptions): Promise<ProcessedI
     let stored: { bytes: Uint8Array; contentType: string; ext: string } | null = null;
     try {
       const t = await o.transform(res.bytes, ctype, { width: 1600 });
-      stored = { bytes: t.bytes, contentType: t.contentType || "image/webp", ext: "webp" };
+      // A transform may hand back the original (no resize needed): keep its real extension.
+      const tType = mime(t.contentType || "image/webp");
+      stored = { bytes: t.bytes, contentType: tType, ext: EXT[tType] ?? "webp" };
     } catch {
       const ext = EXT[ctype];
       if (ext && res.bytes.byteLength <= MAX_FALLBACK_IMAGE_BYTES) stored = { bytes: res.bytes, contentType: ctype, ext };

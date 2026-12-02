@@ -50,6 +50,9 @@
     "CONTENT_ORIGIN": "https://c.sroka.app",
     "BROWSER_RENDER_ENABLED": "true",
     "BROWSER_RENDER_DAILY_PER_USER": "30",
-    "BROWSER_RENDER_DAILY_GLOBAL": "500"
+    "BROWSER_RENDER_DAILY_GLOBAL": "500",
+    // Images spend guard (decisions D20, src/images-budget.ts): kill switch = KV CONFIG key "images:off".
+    "IMAGES_DAILY_PER_USER": "300",
+    "IMAGES_MONTHLY_GLOBAL": "4000"
   }
 }

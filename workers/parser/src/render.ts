@@ -7,6 +7,7 @@
 import { assertFetchable, BROWSER_UA } from "@sroka/extractor";
 import { log } from "@sroka/shared";
 import type { ParserEnv } from "./env.ts";
+import { DAY, intVar, takeBoth } from "./budget.ts";
 
 export const RENDER_TIMEOUT_MS = 30_000;
 /** Cap on the Browser Run JSON response (the HTML is a JSON string inside it). Plain fetches cap at 5 MB (D6). */
@@ -41,27 +42,8 @@ async function readTextCapped(res: Response, max: number): Promise<string | null
   }
   return new TextDecoder().decode(all);
 }
-const DAY = 24 * 60 * 60 * 1000;
-
-function intVar(v: string | undefined, dflt: number): number {
-  const n = Number(v);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : dflt;
-}
-
 export function renderEnabled(env: ParserEnv): boolean {
   return env.BROWSER_RENDER_ENABLED === "true" && !!env.BROWSER;
-}
-
-/** Atomically takes one unit of a fixed-window counter if it is below `max`; false when exhausted. */
-async function take(db: D1Database, key: string, max: number, expiresAt: number): Promise<boolean> {
-  const row = await db
-    .prepare(
-      `INSERT INTO render_budget (key, count, expires_at) VALUES (?1, 1, ?3)
-       ON CONFLICT(key) DO UPDATE SET count = count + 1 WHERE count < ?2 RETURNING count`,
-    )
-    .bind(key, max, expiresAt)
-    .first<{ count: number }>();
-  return !!row && row.count <= max;
 }
 
 /**
@@ -73,12 +55,8 @@ export async function takeRenderBudget(env: ParserEnv, userHash: string, now: nu
   const expiresAt = (day + 1) * DAY;
   const perUser = intVar(env.BROWSER_RENDER_DAILY_PER_USER, 30);
   const global = intVar(env.BROWSER_RENDER_DAILY_GLOBAL, 500);
-  const userKey = `u:${userHash}:${day}`;
   try {
-    if (!(await take(env.DB, userKey, perUser, expiresAt))) return false;
-    if (await take(env.DB, `g:${day}`, global, expiresAt)) return true;
-    await env.DB.prepare("UPDATE render_budget SET count = count - 1 WHERE key = ?1 AND count > 0").bind(userKey).run();
-    return false;
+    return await takeBoth(env.DB, { key: `u:${userHash}:${day}`, max: perUser, expiresAt }, { key: `g:${day}`, max: global, expiresAt });
   } catch (e) {
     log.warnException("render budget check failed", e, { event: "render_budget_failed" });
     return false;

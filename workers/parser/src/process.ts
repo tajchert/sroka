@@ -31,6 +31,7 @@ import { decodeBase64, displayDomain, hashId, parseCapturedImages, splitCaptured
 import type { ParserEnv } from "./env.ts";
 import { deletePrefix } from "./gc.ts";
 import { processFetchedPdf, processPdfJob } from "./pdf.ts";
+import { budgetedTransform, newImageStats } from "./images-budget.ts";
 import { hasWallMarker, renderEnabled, renderPage, setWallMarker, takeRenderBudget } from "./render.ts";
 import { loadSiteRule, stripParams } from "./site-rules.ts";
 
@@ -90,6 +91,10 @@ export interface JobStats {
   capturedImages?: number;
   /** Stored images whose bytes came from that block because our own download failed. */
   capturedImagesUsed?: number;
+  /** Images binding calls / images stored without one / transforms skipped by the spend guard (images-budget.ts). */
+  imageTransforms?: number;
+  imagePassthrough?: number;
+  imagesSkipped?: number;
 }
 
 interface CapturedEntry {
@@ -221,23 +226,6 @@ export function ownHosts(env: ParserEnv): string[] {
     }
   }
   return out;
-}
-
-export function imagesTransform(env: ParserEnv): ImageTransform {
-  return async (bytes, _type, { width }) => {
-    // Stream the bytes as-is (no Blob copy of a possibly 10 MB download).
-    const input = new ReadableStream<Uint8Array>({
-      start(c) {
-        c.enqueue(bytes);
-        c.close();
-      },
-    });
-    const out = await env.IMAGES.input(input)
-      .transform({ width, fit: "scale-down" })
-      .output({ format: "image/webp", quality: 80 });
-    const buf = await new Response(out.image()).arrayBuffer();
-    return { bytes: new Uint8Array(buf), contentType: out.contentType() };
-  };
 }
 
 async function gunzip(body: ReadableStream<Uint8Array>): Promise<Uint8Array> {
@@ -599,6 +587,7 @@ export async function processJob(
 
   // 2b. sanitize + images + package
   const contentId = deps.newId();
+  const imageStats = newImageStats();
   let built;
   try {
     built = await buildContent({
@@ -607,7 +596,7 @@ export async function processJob(
       extractOptions,
       url: baseUrl,
       contentId,
-      transform: deps.transform ?? imagesTransform(env),
+      transform: deps.transform ?? budgetedTransform(env, { userHash: await hashId(job.userId, 16), now, itemId: job.itemId }, imageStats),
       fetchOptions,
       captured: capturedImages?.lookup,
     });
@@ -628,6 +617,9 @@ export async function processJob(
   stats.images = built.files.filter((f) => f.path.startsWith("img/")).length;
   stats.textChars = built.textChars;
   if (fromCapture) stats.capturedImagesUsed = built.capturedImagesUsed;
+  stats.imageTransforms = imageStats.transforms;
+  stats.imagePassthrough = imageStats.passthrough;
+  stats.imagesSkipped = imageStats.skipped;
   if (stillWanted && !(await stillWanted())) return null;
 
   // 3. write R2 (fresh contentId => write-once keys); meta.json last = cache-validity marker

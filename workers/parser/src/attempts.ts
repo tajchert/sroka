@@ -47,6 +47,9 @@ export async function reportParse(env: ParserEnv, r: AttemptReport): Promise<voi
     images: stats.images ?? 0,
     capturedImages: stats.capturedImages ?? 0,
     capturedImagesUsed: stats.capturedImagesUsed ?? 0,
+    imageTransforms: stats.imageTransforms ?? 0,
+    imagePassthrough: stats.imagePassthrough ?? 0,
+    imagesSkipped: stats.imagesSkipped ?? 0,
     cacheHit: stats.cacheHit ?? false,
     parserVersion: result.parserVersion,
     attempts: r.attempt,
@@ -55,7 +58,7 @@ export async function reportParse(env: ParserEnv, r: AttemptReport): Promise<voi
   writeMetric(env.METRICS, {
     event: "parse",
     blobs: [domain, result.status, result.error ?? "", source, stats.cacheHit ? "hit" : "miss", method, fallbackOutcome, ruleApplied ? "1" : "0", stats.destDomain ?? ""],
-    doubles: [r.durationMs, stats.bytes ?? 0, stats.images ?? 0, stats.renderMs ?? 0, stats.textChars ?? 0, r.attempt],
+    doubles: [r.durationMs, stats.bytes ?? 0, stats.images ?? 0, stats.renderMs ?? 0, stats.textChars ?? 0, r.attempt, stats.imageTransforms ?? 0, stats.imagePassthrough ?? 0, stats.imagesSkipped ?? 0],
     index: domain,
   });
 

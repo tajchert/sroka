@@ -120,7 +120,7 @@ describe("Browser Run fallback", () => {
     expect(metrics).toHaveLength(1);
     const p = metrics[0]!;
     expect(p.blobs).toEqual(["parse", "example.com", "ok", "", "fetch", "miss", "render", "ok", "0", ""]);
-    expect(p.doubles).toHaveLength(6);
+    expect(p.doubles).toHaveLength(9); // + imageTransforms, imagePassthrough, imagesSkipped
     expect(p.doubles![4]).toBe(row!.text_chars);
     expect(p.doubles![5]).toBe(1);
     expect(p.indexes).toEqual(["example.com"]);

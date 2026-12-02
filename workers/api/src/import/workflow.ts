@@ -1,5 +1,5 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
-import { IMPORT_DEVICE_ID, log, type ImportFormat, uuidv7 } from "@sroka/shared";
+import { IMPORT_DEVICE_ID, LIMITS, log, type ImportFormat, uuidv7 } from "@sroka/shared";
 import type { Env } from "../env.ts";
 import { enqueueParseJobs } from "../do/route-helpers.ts";
 import { jobExists, updateJob } from "./jobs.ts";
@@ -43,9 +43,10 @@ export async function runImport(
   env: Env,
   p: ImportParams,
   step: StepLike,
-  opts: { throttle?: boolean } = {},
+  opts: { throttle?: boolean; maxKept?: number } = {},
 ): Promise<{ status: "done" | "failed"; total: number; skipped: number }> {
   const throttle = opts.throttle ?? true;
+  const maxKept = opts.maxKept ?? LIMITS.maxImportKeptItems;
   try {
     // 1. Parse the upload into normalized row batches stored in R2 (step outputs are limited to 1 MiB).
     const parsed = await step.do("parse", async () => {
@@ -59,14 +60,20 @@ export async function runImport(
         if (e instanceof ImportParseError) return { ok: false as const, error: e.code };
         throw e;
       }
-      const rows: RowWithId[] = result.rows.map((r) => ({ ...r, itemId: uuidv7() }));
+      // Only the newest `maxKept` rows are imported (each one is a parse job, and its images cost money, D20);
+      // the rest count as skipped, like invalid rows.
+      const dropped = Math.max(0, result.rows.length - maxKept);
+      if (dropped > 0) log.info("import truncated", { event: "import_truncated", importId: p.importId, kept: maxKept, dropped });
+      const rows: RowWithId[] = result.rows.slice(0, maxKept).map((r) => ({ ...r, itemId: uuidv7() }));
       const batches = Math.ceil(rows.length / IMPORT_BATCH_SIZE);
       for (let i = 0; i < batches; i++) {
         await env.CONTENT.put(chunkKey(p, i), JSON.stringify(rows.slice(i * IMPORT_BATCH_SIZE, (i + 1) * IMPORT_BATCH_SIZE)));
       }
-      const total = rows.length + result.invalid;
-      await updateJob(env.DB, p.importId, { total, done: result.invalid, skipped: result.invalid });
-      return { ok: true as const, total, invalid: result.invalid, batches };
+      const total = result.rows.length + result.invalid;
+      // `invalid` = rows skipped up front (no usable URL, or over the cap); the name stays for replayed step outputs.
+      const invalid = result.invalid + dropped;
+      await updateJob(env.DB, p.importId, { total, done: invalid, skipped: invalid });
+      return { ok: true as const, total, invalid, batches };
     });
 
     if (!parsed.ok) {

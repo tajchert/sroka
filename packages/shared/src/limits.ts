@@ -31,7 +31,10 @@ export const LIMITS = {
   maxFileNameLength: 255,
   /** Import upload size. */
   maxImportBytes: 20 * 1024 * 1024,
+  /** Rows in an import file; more → the job fails `too_many_rows`. */
   maxImportItems: 50_000,
+  /** Rows of one import that are added (newest first); the rest count as `skipped` (decisions D20). */
+  maxImportKeptItems: 5_000,
   /** Server clamps op `at` values further than this into the future to `now + maxClockSkewMs`. */
   maxClockSkewMs: 5 * 60 * 1000,
   /** Tombstones (deleted items/tags) kept this long; older cursors get 410 resync_required. */

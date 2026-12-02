@@ -142,6 +142,18 @@ describe("runImport (workflow body)", () => {
     expect(t.sent[0]!.url).toBe("https://example.com/p/449"); // newest first
   });
 
+  it("imports only the newest maxKept rows; the rest count as skipped", async () => {
+    const t = makeApp();
+    let csv = "title,url,time_added,tags,status\n";
+    for (let i = 0; i < 30; i++) csv += `T${i},https://example.com/q/${i},${1700000000 + i},,unread\n`;
+    csv += "Bad,not a url,1700000000,,unread\n";
+    const { id, params } = await start(t, "pocket_csv", csv, "cap.csv");
+    await runImport(t.env, params, fakeStep(), { throttle: false, maxKept: 10 });
+    expect(await getJob(t.env.DB, t.user, id)).toMatchObject({ status: "done", total: 31, done: 31, skipped: 21 });
+    expect(await t.env.LIBRARY.getByName(t.user).exportItems()).toHaveLength(10);
+    expect(t.sent.map((j) => j.url)).toEqual(Array.from({ length: 10 }, (_, k) => `https://example.com/q/${29 - k}`));
+  });
+
   it("fails the job with a code for unparseable files", async () => {
     const t = makeApp();
     const { id, params } = await start(t, "pocket_csv", "foo,bar\n1,2\n", "x.csv");

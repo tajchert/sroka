@@ -22,6 +22,7 @@
 | Android app (`apps/android`) | done (branch feat/android) | Native Kotlin/Compose client: Room v1 + FTS4 local library, pending-ops outbox + push/pull sync (410 resync), offline article packages via WorkManager with progress, share target, WebView reader, settings. Ledger `apps/android/docs/LEDGER.md`. Open: device e2e vs local stack, review pass, branding |
 | Store upload automation | done (keys not yet created) | `scripts/release/{android,ios,extension}.sh` + `docs/releasing.md`; Play API edits (no deps), altool + ASC key, `wxt submit` CWS API v2 service account; production promotion stays manual |
 | Captured article images (D19) | shipped 2026-11-30 (main 6892711) | 67bfbb7 contract, be49265 API, de3348d parser, 3f84815 extension (same-origin image bytes with a capture; parser falls back to them when its download fails). Rollout: parser → API → extension |
+| Images spend guard (D20) | done (branch agent/prevent-image-cost-spikes, not deployed) | parser: free `.info()` pass-through, D1 caps 300/user/day + 4000/month, KV kill switch `images:off`; imports keep the newest 5,000 rows. Rollout: deploy sroka-parser, then sroka-api (no migration) |
 
 ## Open items
 - Shared-content GC deployed 2026-10-15 (migration 0002 applied, backfill started via gc_state). The Sunday cron re-emits refs and sets gc_backfill_done; verify afterwards: `select * from gc_state; select count(*) from content_refs;`

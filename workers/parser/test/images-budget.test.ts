@@ -130,12 +130,23 @@ describe("budgetedTransform", () => {
     expect(transforms).toEqual([1600, 1600]);
   });
 
-  it("fails closed when D1 fails", async () => {
-    const env = mkEnv({ DB: { prepare: () => { throw new Error("d1 down"); } } as never });
+  it("fails closed when D1 fails, for that image only", async () => {
+    let d1Down = true;
+    const db = base.DB;
+    const env = mkEnv({ DB: { prepare: (q: string) => { if (d1Down) throw new Error("d1 down"); return db.prepare(q); } } as never });
     const stats = newImageStats();
     const t = budgetedTransform(env, { userHash: "u-d1", now: nextNow(), itemId: "i" }, stats);
     await expectSkipped(t(bytes(10), "image/jpeg", { width: 1600 }), "budget_error");
     expect(transforms).toEqual([]);
+    d1Down = false;
+    await t(bytes(10), "image/jpeg", { width: 1600 });
+    expect(transforms).toEqual([1600]);
+  });
+
+  it("reads an empty cap var as the default, not 0", async () => {
+    const t = budgetedTransform(mkEnv({ IMAGES_MONTHLY_GLOBAL: "", IMAGES_DAILY_PER_USER: " " }), { userHash: "u-empty", now: nextNow(), itemId: "i" }, newImageStats());
+    await t(bytes(10), "image/jpeg", { width: 1600 });
+    expect(transforms).toEqual([1600]);
   });
 
   it("never transforms while the KV kill switch is set, but still passes small images through", async () => {

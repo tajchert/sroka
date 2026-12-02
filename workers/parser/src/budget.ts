@@ -5,8 +5,9 @@
 
 export const DAY = 24 * 60 * 60 * 1000;
 
-/** A non-negative integer env var, else `dflt`. */
+/** A non-negative integer env var, else `dflt` (an empty value too: `Number("")` would read as a cap of 0). */
 export function intVar(v: string | undefined, dflt: number): number {
+  if (v === undefined || v.trim() === "") return dflt;
   const n = Number(v);
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : dflt;
 }

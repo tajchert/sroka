@@ -122,10 +122,13 @@ async function transformImage(env: ParserEnv, bytes: Uint8Array, width: number):
 
 /**
  * The parser's `ImageTransform` for one job: pass-through, kill switch, budget, then Images. Once a job hits the
- * switch or a cap, its remaining images are skipped without asking D1 again.
+ * switch or a cap, its remaining images are skipped without asking again; a D1 error skips only that image.
+ * The kill switch is read on the wall clock (a long job still sees it within 60 s); the cap windows use the job's time.
  */
 export function budgetedTransform(env: ParserEnv, ctx: { userHash: string; now: number; itemId: string }, stats: ImageStats): ImageTransform {
+  let sticky: SkipReason | null = null;
   const skip = (reason: SkipReason): never => {
+    if (reason !== "budget_error") sticky = reason;
     if (stats.skipReason === null) {
       stats.skipReason = reason;
       log.warn("images transform skipped", { event: "images_skipped", reason, itemId: ctx.itemId });
@@ -139,8 +142,8 @@ export function budgetedTransform(env: ParserEnv, ctx: { userHash: string; now: 
       stats.passthrough++;
       return { bytes, contentType: i.format };
     }
-    if (stats.skipReason) return skip(stats.skipReason);
-    if (await imagesOff(env.CONFIG, ctx.now)) return skip("off");
+    if (sticky) return skip(sticky);
+    if (await imagesOff(env.CONFIG, Date.now())) return skip("off");
     let ok: boolean;
     try {
       ok = await takeImagesBudget(env, ctx.userHash, ctx.now);
